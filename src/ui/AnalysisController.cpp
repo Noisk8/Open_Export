@@ -65,14 +65,18 @@ void AnalysisController::updatePendingCount() {
 }
 
 void AnalysisController::analyzeAll() {
-    startAnalysis(nullptr, false);
+    startAnalysis(nullptr, false, false);
 }
 
 void AnalysisController::analyzeTracks(const QList<qint64>& ids, bool useWavForFlac) {
-    startAnalysis(&ids, useWavForFlac);
+    startAnalysis(&ids, useWavForFlac, false);
 }
 
-void AnalysisController::startAnalysis(const QList<qint64>* ids, bool useWavForFlac) {
+void AnalysisController::reanalyzeAll() {
+    startAnalysis(nullptr, false, true);
+}
+
+void AnalysisController::startAnalysis(const QList<qint64>* ids, bool useWavForFlac, bool forceReanalyze) {
     if (m_running) {
         return;
     }
@@ -80,13 +84,17 @@ void AnalysisController::startAnalysis(const QList<qint64>* ids, bool useWavForF
     m_saveFailures = 0;
     m_unscheduled = 0;
     library::TrackRepository repository(m_db);
-    auto tracks = ids ? repository.tracksByIds(*ids) : repository.unanalyzedTracks();
-    tracks.removeIf([](const core::Track& track) {
-        return track.analysisStatus == core::AnalysisStatus::Analyzed;
-    });
+    auto tracks = ids ? repository.tracksByIds(*ids)
+                      : (forceReanalyze ? repository.allTracks() : repository.unanalyzedTracks());
+    if (!forceReanalyze) {
+        tracks.removeIf([](const core::Track& track) {
+            return track.analysisStatus == core::AnalysisStatus::Analyzed;
+        });
+    }
     if (tracks.isEmpty()) {
         setStatus(ids ? QStringLiteral("Las pistas seleccionadas ya están analizadas")
-                      : QStringLiteral("Toda la biblioteca está analizada"));
+                      : forceReanalyze ? QStringLiteral("No hay pistas en la biblioteca")
+                                       : QStringLiteral("Toda la biblioteca está analizada"));
         emit finished(0, 0);
         return;
     }
@@ -160,7 +168,13 @@ void AnalysisController::onResult(qint64 trackId, const audio::AnalysisResult& r
         return;
     }
     core::Track track = tracks.first();
-    track.bpm = result.bpm;
+    // El BPM del archivo original (etiquetado TBPM/BPM/TEMPO) es la fuente de
+    // verdad: se respeta al exportar. El detector solo completa cuando el track
+    // no trae BPM propio. El tempo detectado sigue generando el beat grid
+    // (result.beats), que se guarda por separado.
+    if (track.bpm <= 0.0) {
+        track.bpm = result.bpm;
+    }
     track.musicalKey = result.musicalKey;
     if (result.duration > 0.0) {
         track.duration = result.duration;

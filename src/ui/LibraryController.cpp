@@ -126,6 +126,7 @@ QVariant LibraryController::data(const QModelIndex& index, int role) const {
     case KeyRole: return t.musicalKey;
     case AnalysisStatusRole: return static_cast<int>(t.analysisStatus);
     case FilePathRole: return t.filePath;
+    case MissingRole: return !QFileInfo(t.filePath).isFile();
     default: return {};
     }
 }
@@ -247,6 +248,53 @@ int LibraryController::removeMissing(const QList<qint64>& ids) {
     reload();
     emit tracksRemoved();
     return missing.size();
+}
+
+bool LibraryController::trackMissing(qint64 trackId) const {
+    for (const core::Track& t : m_tracks) {
+        if (t.id == trackId) return !QFileInfo(t.filePath).isFile();
+    }
+    return false;
+}
+
+QString LibraryController::trackExpectedPath(qint64 trackId) const {
+    for (const core::Track& t : m_tracks) {
+        if (t.id == trackId) return t.filePath;
+    }
+    return {};
+}
+
+QString LibraryController::trackTitle(qint64 trackId) const {
+    for (const core::Track& t : m_tracks) {
+        if (t.id == trackId) return t.title;
+    }
+    return {};
+}
+
+QString LibraryController::trackArtist(qint64 trackId) const {
+    for (const core::Track& t : m_tracks) {
+        if (t.id == trackId) return t.artist;
+    }
+    return {};
+}
+
+bool LibraryController::relocateTrack(qint64 trackId, const QString& newPath) {
+    if (m_importing || newPath.isEmpty()) return false;
+    library::TrackRepository repository(m_db);
+    for (core::Track& t : m_tracks) {
+        if (t.id != trackId) continue;
+        if (QFileInfo(newPath).isFile()) {
+            t.filePath = newPath;
+            const bool ok = repository.updateTrack(t);
+            if (ok) {
+                missingTrackIds(); // refresh count
+                emit trackCountChanged();
+            }
+            return ok;
+        }
+        return false;
+    }
+    return false;
 }
 
 int LibraryController::missingCount() const {

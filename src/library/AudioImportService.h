@@ -14,7 +14,8 @@ namespace library {
 class AudioImportService {
   public:
     // Reads title/artist/album/genre/year/duration/sample rate/bitrate/channels
-    // from an audio file using TagLib. Unknown fields are left empty/zero.
+    // and BPM (TBPM/BPM/TEMPO metadata) from an audio file using TagLib.
+    // Unknown fields are left empty/zero.
     static core::Track readMetadata(const QString& filePath, const QAtomicInteger<bool>* cancel = nullptr,
                                     bool hashFile = true);
 

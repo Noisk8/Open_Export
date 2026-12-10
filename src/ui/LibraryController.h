@@ -38,6 +38,7 @@ class LibraryController : public QAbstractListModel {
         KeyRole,
         AnalysisStatusRole,
         FilePathRole,
+        MissingRole,
     };
     Q_ENUM(Roles)
 
@@ -61,6 +62,14 @@ class LibraryController : public QAbstractListModel {
     Q_INVOKABLE int trackCount() const;
     // Id of the track at a given row of the model, for playlist operations.
     Q_INVOKABLE qint64 trackIdAt(int row) const;
+    // Whether the track's audio file is currently reachable at its stored path.
+    Q_INVOKABLE bool trackMissing(qint64 trackId) const;
+    // The path the library expects the audio file at (useful to show in a
+    // relocate dialog).
+    Q_INVOKABLE QString trackExpectedPath(qint64 trackId) const;
+    // Display fields of a track, for building a "missing tracks" list in QML.
+    Q_INVOKABLE QString trackTitle(qint64 trackId) const;
+    Q_INVOKABLE QString trackArtist(qint64 trackId) const;
     // Reloads the model, for example after the analysis updated the metadata.
     Q_INVOKABLE void refresh();
 
@@ -71,6 +80,9 @@ class LibraryController : public QAbstractListModel {
     Q_INVOKABLE int relocateMissing();
     Q_INVOKABLE QList<qint64> missingTrackIds();
     Q_INVOKABLE int removeMissing(const QList<qint64>& ids);
+    // Repairs a single missing track by pointing it at a file the user chose.
+    // Returns true when the path was updated and saved.
+    Q_INVOKABLE bool relocateTrack(qint64 trackId, const QString& newPath);
 
   signals:
     void importingChanged();

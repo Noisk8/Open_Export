@@ -65,6 +65,15 @@ core::Track AudioImportService::readMetadata(const QString& filePath, const QAto
     t.mixName = property("MIXNAME");
     t.discNumber = property("DISCNUMBER").section('/', 0, 0).toInt();
     if (t.trackNumber == 0) t.trackNumber = property("TRACKNUMBER").section('/', 0, 0).toInt();
+    // BPM del propio archivo (TBPM en ID3v2, BPM/TEMPO en comentarios Vorbis y
+    // otros formatos). Cuando falta, el análisis lo estima desde el audio.
+    t.bpm = property("TBPM").toDouble();
+    if (t.bpm <= 0.0) {
+        t.bpm = property("BPM").toDouble();
+    }
+    if (t.bpm <= 0.0) {
+        t.bpm = property("TEMPO").toDouble();
+    }
 
     if (TagLib::AudioProperties* ap = file.audioProperties()) {
         t.duration = ap->lengthInMilliseconds() / 1000.0;
