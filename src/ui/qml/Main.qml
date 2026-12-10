@@ -35,6 +35,8 @@ ApplicationWindow {
     readonly property color accent: "#EF4444"
     readonly property color success: "#22C55E"
     readonly property color warning: "#F59E0B"
+    property var missingTracksModel: []
+    property int trackToRelocate: 0
 
     onClosing: (event) => {
         if (exporter.running || analysis.running || converter.running || library.importing) {
@@ -148,6 +150,107 @@ ApplicationWindow {
         }
     }
 
+    Dialog {
+        id: reanalyzeConfirmDialog
+        anchors.centerIn: Overlay.overlay
+        width: Math.min(460, window.width - 32)
+        modal: true
+        title: "Reanalizar toda la biblioteca"
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        onOpened: standardButton(Dialog.Ok).text = "Reanalizar todo"
+        contentItem: Label {
+            text: "Esto volverá a analizar todas las pistas de la biblioteca, "
+                + "incluidas las que ya tienen análisis. Se sobrescribirán el BPM, "
+                + "la tonalidad, el beat grid y la waveform. Puede tardar varios minutos "
+                + "si hay mucha música."
+            wrapMode: Text.WordWrap
+            color: window.textPrimary
+        }
+        onAccepted: analysis.reanalyzeAll()
+    }
+
+    Dialog {
+        id: missingTracksDialog
+        anchors.centerIn: Overlay.overlay
+        width: Math.min(640, window.width - 32)
+        height: Math.min(420, window.height - 32)
+        modal: true
+        title: "Pistas sin archivo"
+        standardButtons: Dialog.Ok
+        onOpened: {
+            const ids = library.missingTrackIds()
+            missingTracksModel = ids.map(id => ({
+                id: id,
+                title: library.trackTitle(id) || "(sin título)",
+                artist: library.trackArtist(id) || "—",
+                path: library.trackExpectedPath(id)
+            }))
+        }
+        contentItem: ColumnLayout {
+            Layout.fillWidth: true
+            spacing: 8
+            Label {
+                Layout.fillWidth: true
+                text: "Selecciona cada pista y busca su archivo en el disco. Los archivos de audio no se modifican; solo se actualiza la ruta guardada en la biblioteca."
+                wrapMode: Text.WordWrap
+                color: window.textSecondary
+                font.pixelSize: 11
+            }
+            ListView {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                model: missingTracksModel
+                delegate: Rectangle {
+                    width: ListView.view.width
+                    height: 56
+                    color: index % 2 === 0 ? window.panel : window.bg
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 8
+                        anchors.rightMargin: 8
+                        spacing: 8
+                        Text {
+                            text: model.title
+                            color: window.textPrimary
+                            font.pixelSize: 13
+                            elide: Text.ElideRight
+                            Layout.fillWidth: true
+                        }
+                        Text {
+                            text: model.artist
+                            color: window.textSecondary
+                            font.pixelSize: 12
+                            elide: Text.ElideRight
+                            Layout.preferredWidth: 150
+                        }
+                        OdeButton {
+                            Layout.preferredWidth: 100
+                            Layout.preferredHeight: 28
+                            text: "Buscar archivo…"
+                            onClicked: {
+                                trackToRelocate = model.id
+                                relocateFileDialog.open()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        onAccepted: missingTracksDialog.close()
+    }
+
+    FileDialog {
+        id: relocateFileDialog
+        nameFilters: ["Archivos de audio (*.mp3 *.wav *.flac *.aiff *.m4a *.aac *.ogg)"]
+        onAccepted: {
+            if (trackToRelocate > 0) {
+                const ok = library.relocateTrack(trackToRelocate, fileUrl.path)
+                window.setStatus(ok ? "Archivo relocalizado" : "No se pudo relocalizar el archivo", ok)
+                trackToRelocate = 0
+            }
+        }
+    }
+
     property string pendingExportPath: ""
     property bool waitingForAnalysis: false
     property bool analyzeBeforeExport: false
@@ -239,6 +342,17 @@ ApplicationWindow {
         height: Math.min(680, window.height - 40)
         modal: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        onOpened: {
+            // Si el usuario está parado sobre una lista y aún no eligió qué
+            // exportar, preseleccionar solo esa lista en lugar de todas.
+            if (window.selectedPlaylistId > 0
+                && window.exportIds.length === 0
+                && exporter.allPlaylists) {
+                exporter.allPlaylists = false
+                window.exportIds = [window.selectedPlaylistId]
+                exporter.selectedPlaylists = window.exportIds
+            }
+        }
         background: Rectangle {
             radius: 8
             color: window.panel
@@ -737,6 +851,16 @@ ApplicationWindow {
                              && analysis.pendingCount > 0 && analysis.ffmpegAvailable
                     onClicked: analysis.analyzeAll()
                 }
+                // Re-análisis forzado: ignora si ya están analizadas y vuelve a
+                // procesar toda la biblioteca (útil tras mejorar el detector).
+                OdeButton {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 34
+                    text: analysis.running ? "Analizando…" : "Reanalizar toda la biblioteca"
+                    enabled: !library.importing && !analysis.running && !exporter.running
+                             && library.trackCount > 0 && analysis.ffmpegAvailable
+                    onClicked: reanalyzeConfirmDialog.open()
+                }
                 Rectangle {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 4
@@ -766,7 +890,7 @@ ApplicationWindow {
                     visible: library.missingCount > 0
                     Text {
                         Layout.fillWidth: true
-                        text: library.missingCount + " pistas sin archivo: se omitirán al exportar"
+                        text: library.missingCount + " pistas no se encuentran en su ubicación original. Se omitirán al exportar."
                         color: warning
                         font.pixelSize: 10
                         wrapMode: Text.WordWrap
@@ -777,7 +901,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             Layout.preferredHeight: 26
                             enabled: !library.importing && !analysis.running && !exporter.running
-                            text: "Relocalizar"
+                            text: "Relocalizar todo"
                             onClicked: {
                                 const n = library.relocateMissing()
                                 window.setStatus(n > 0
@@ -787,6 +911,13 @@ ApplicationWindow {
                                     n > 0 || library.missingCount === 0)
                                 missingNoticeTimer.restart()
                             }
+                        }
+                        OdeButton {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 26
+                            enabled: !library.importing && !analysis.running && !exporter.running
+                            text: "Ver pistas faltantes"
+                            onClicked: missingTracksDialog.open()
                         }
                         OdeButton {
                             Layout.fillWidth: true
@@ -1075,6 +1206,8 @@ ApplicationWindow {
                             anchors.leftMargin: 6
                             anchors.rightMargin: 4
                             spacing: 0
+                            // Espacio igual al header para que columnas se alineen (DragHandle+CheckBox+indicador).
+                            Item { Layout.preferredWidth: 96 }
                             DragHandle {
                                 kind: "track-order"
                                 itemId: model.trackId
@@ -1086,6 +1219,22 @@ ApplicationWindow {
                                 checked: tracks.selectedIds.indexOf(model.trackId) >= 0
                                 onToggled: tracks.toggleSelection(model.trackId)
                             }
+                            // Indicador de archivo faltante (pista sin audio en disco).
+                            Rectangle {
+                                Layout.preferredWidth: 16
+                                Layout.preferredHeight: 16
+                                radius: 8
+                                color: model.MissingRole === true ? window.accent : "transparent"
+                                border.color: window.accent
+                                visible: model.MissingRole === true
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "!"
+                                    color: window.bg
+                                    font.pixelSize: 10
+                                    font.bold: true
+                                }
+                            }
                             OdeButton {
                                 Layout.preferredWidth: 40
                                 text: "▶"
@@ -1093,7 +1242,9 @@ ApplicationWindow {
                                 onClicked: preview.play(model.filePath, 0, model.title)
                             }
                             Text { text: index + 1; color: textSecondary; font.pixelSize: 13; Layout.preferredWidth: 36 }
-                            Text { text: model.title || "(sin título)"; color: textPrimary; font.pixelSize: 14; Layout.fillWidth: true; Layout.minimumWidth: 110; elide: Text.ElideRight }
+                            Text { text: model.title || "(sin título)"; color: model.MissingRole === true ? window.textDisabled : textPrimary; font.pixelSize: 14; Layout.fillWidth: true; Layout.minimumWidth: 140; elide: Text.ElideRight
+                                ToolTip.text: model.title || "(sin título)"
+                            }
                             Text { text: model.artist || "—"; color: textSecondary; font.pixelSize: 13; Layout.preferredWidth: window.artistWidth; elide: Text.ElideRight; visible: window.showArtist }
                             Text { text: model.bpm > 0 ? model.bpm.toFixed(1) : "—"; color: accent; font.pixelSize: 13; Layout.preferredWidth: 58; visible: window.showDetails }
                             Text { text: model.key || "—"; color: textPrimary; font.pixelSize: 13; Layout.preferredWidth: 48; visible: window.showDetails }
@@ -1188,7 +1339,12 @@ ApplicationWindow {
                                     tracks.playlistId = model.isFolder ? 0 : model.playlistId
                                 }
                             }
-                            Label { text: model.isFolder ? "" : model.trackCount; color: textSecondary; rightPadding: 6 }
+                            Label {
+                                text: model.isFolder ? ""
+                                    : model.trackCount + (playlists.playlistMissingCount(model.playlistId) > 0 ? "  ⚠" : "")
+                                color: playlists.playlistMissingCount(model.playlistId) > 0 ? window.accent : textSecondary
+                                rightPadding: 6
+                            }
                         }
                     }
                 }
@@ -1196,6 +1352,13 @@ ApplicationWindow {
                     enabled: window.selectedPlaylistId > 0
                     OdeButton { text: "Nombre"; onClicked: { renameField.text = window.selectedPlaylistName; renameDialog.open() } }
                     OdeButton { text: "Mover"; onClicked: moveDialog.open() }
+                    OdeButton { text: "Duplicar"; onClicked: playlists.duplicatePlaylist(window.selectedPlaylistId) }
+                    OdeButton { text: "Exportar esta lista"; onClicked: {
+                        exporter.allPlaylists = false
+                        window.exportIds = [window.selectedPlaylistId]
+                        exporter.selectedPlaylists = window.exportIds
+                        devicePopup.open()
+                    } }
                     OdeButton { text: "Eliminar"; onClicked: deleteDialog.open() }
                 }
                 Label { text: "Crear dentro de"; color: textSecondary }

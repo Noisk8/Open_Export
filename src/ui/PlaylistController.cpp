@@ -290,6 +290,40 @@ QList<qint64> PlaylistController::trackIds(qint64 playlistId) const {
     return {};
 }
 
+int PlaylistController::playlistMissingCount(qint64 playlistId) const {
+    const QList<qint64> ids = trackIds(playlistId);
+    if (ids.isEmpty()) return 0;
+    library::TrackRepository repository(m_db);
+    int missing = 0;
+    for (const core::Track& t : repository.tracksByIds(ids)) {
+        if (!QFileInfo(t.filePath).isFile()) ++missing;
+    }
+    return missing;
+}
+
+qint64 PlaylistController::duplicatePlaylist(qint64 playlistId) {
+    const core::Playlist* source = nullptr;
+    for (const auto& p : m_playlists) {
+        if (p.id == playlistId) { source = &p; break; }
+    }
+    if (!source || source->isFolder) return fail(QStringLiteral("Selecciona una lista de pistas, no una carpeta")), 0;
+
+    library::PlaylistRepository repository(m_db);
+    core::Playlist copy = *source;
+    copy.id = 0;
+    copy.name = QStringLiteral("Copia de ") + source->name.trimmed();
+    copy.sortOrder = 0;
+    for (const auto& p : m_playlists)
+        if (p.parentId == source->parentId) copy.sortOrder = qMax(copy.sortOrder, p.sortOrder + 1);
+    const qint64 id = repository.savePlaylist(copy);
+    if (id > 0) {
+        reload();
+    } else {
+        fail(QStringLiteral("No se pudo duplicar la lista"));
+    }
+    return id;
+}
+
 device::ExportLibrary PlaylistController::buildExportLibrary(const QList<qint64>& ids, bool all,
                                                             bool useWavForFlac, const QString& extensionFile) const {
     device::ExportManager manager(m_db);

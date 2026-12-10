@@ -43,6 +43,9 @@ class AnalysisController : public QObject {
 
     // Analyses every track that is not yet analysed.
     Q_INVOKABLE void analyzeAll();
+    // Re-analyses every track in the library, even ones already analysed.
+    // Useful after improving the detector (for example the BPM estimator).
+    Q_INVOKABLE void reanalyzeAll();
     Q_INVOKABLE void analyzeTracks(const QList<qint64>& ids, bool useWavForFlac = false);
     Q_INVOKABLE void cancel();
 
@@ -70,7 +73,7 @@ class AnalysisController : public QObject {
     void onWorkerFinished(int analyzed, int failed);
 
   private:
-    void startAnalysis(const QList<qint64>* ids, bool useWavForFlac);
+    void startAnalysis(const QList<qint64>* ids, bool useWavForFlac, bool forceReanalyze = false);
     void updatePendingCount();
     void setStatus(const QString& text);
 

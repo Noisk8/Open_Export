@@ -67,6 +67,11 @@ class PlaylistController : public QAbstractListModel {
     Q_INVOKABLE bool removeTrack(qint64 playlistId, qint64 trackId);
     Q_INVOKABLE bool addTrack(qint64 playlistId, qint64 trackId);
     Q_INVOKABLE QList<qint64> trackIds(qint64 playlistId) const;
+    // Number of tracks in this playlist whose audio file is missing on disk.
+    Q_INVOKABLE int playlistMissingCount(qint64 playlistId) const;
+    // Duplicates a playlist (tracks and order preserved) under a "Copia de …"
+    // name in the same folder. Returns the new playlist id, or 0 on failure.
+    Q_INVOKABLE qint64 duplicatePlaylist(qint64 playlistId);
 
     // Writes an export of every playlist that holds tracks to the given
     // directory, and validates what it wrote. Returns an empty string on
