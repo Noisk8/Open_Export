@@ -36,7 +36,7 @@ Replicar el flujo del modo *EXPORT* de Rekordbox con código propio:
 4. Exportar a una memoria USB detectada automáticamente, generando `export.pdb`
    (DeviceSQL) y los análisis `ANLZ`.
 5. Validar las exportaciones antes de darlas por buenas.
-6. Convertir FLAC a WAV sin pérdida, restaurar metadata y proteger WAV existentes.
+6. Convertir FLAC a WAV PCM para cabina, restaurar metadata y proteger WAV existentes.
 
 > **Importante**: este proyecto **no afirma compatibilidad con hardware** salvo
 > que una exportación haya sido **probada físicamente** en un reproductor. Se
@@ -421,15 +421,13 @@ El botón **«Convertir FLAC → WAV»** abre una **ventana independiente** con 
 propia cola de archivos (arrastrar, añadir archivos o una carpeta) y carpeta de
 destino. Cada conversión:
 
-1. Lee con TagLib el *sample rate*, los canales y la **profundidad de bits**
-   del FLAC, y decide el codec PCM (`pcm_s16le` / `pcm_s24le` / `pcm_s32le`).
-2. Ejecuta `ffmpeg` con `-map_metadata 0`, sin resampleo, sin dithering y sin
-   paso con pérdida.
-3. Restaura las etiquetas y la carátula que se pueden conservar en WAV
-   mediante TagLib (ID3v2 / INFO). Si alguna etiqueta cambia o se pierde,
-   el conversor informa de que los metadatos se conservaron parcialmente.
-4. **Verifica que es bit-exact**: decodifica el FLAC y el WAV a PCM `f64le` y
-   compara sus SHA-256. Si no coinciden, marca el archivo como error.
+1. Genera un WAV RIFF con PCM entero de 16 bits, 44,1 kHz y dos canales.
+2. Ajusta la frecuencia y mezcla los canales cuando el FLAC lo necesita.
+3. Copia las etiquetas y la carátula con TagLib e informa si solo pudo
+   conservar parte de las etiquetas.
+4. Comprueba el formato final y el límite de tamaño de FAT32. Compara los
+   hashes del audio del WAV y de una segunda decodificación del FLAC al
+   formato de salida.
 
 Los destinos ocupados reciben sufijos y cada WAV se verifica en un temporal
 antes de publicarse sin reemplazar otro archivo. La verificación PCM calcula
@@ -473,7 +471,7 @@ se ejecuta al final del `CMakeLists.txt`.
 5. ✅ Fase 5 — escritor ANLZ (`.DAT`, `.EXT`, `.2EX`).
 6. ✅ Fase 6 — detección de memorias USB y validación de la exportación.
 7. ✅ Fase 7 — Device Library Plus (SQLCipher 4), exportación incremental,
-   empaquetado TGZ/DEB y conversor FLAC → WAV sin pérdida.
+   empaquetado TGZ/DEB y conversor FLAC → WAV para cabina.
 8. 🧪 Fase 8 — My Tags en `exportExt.pdb` y bancos en OneLibrary. Pruebas físicas pendientes.
 
 ## Licencia

@@ -1,3 +1,4 @@
+#include "library/AudioImportService.h"
 #include "ui/PlaylistController.h"
 
 #include <QDir>
@@ -269,16 +270,16 @@ QVariantMap PlaylistController::exportSummary(const QList<qint64>& ids, bool all
     library::TrackRepository repository(m_db);
     qint64 bytes = 0;
     int missing = 0;
-    int needsWav = 0;
+    QStringList pendingWav;
     for (const auto& t : repository.tracksByIds(unique.values())) {
-        const bool requiresWav = useWavForFlac && t.filePath.endsWith(".flac", Qt::CaseInsensitive);
+        const bool requiresWav = library::AudioImportService::needsVerifiedWav(t.filePath, useWavForFlac);
         const QFileInfo file(requiresWav ? repository.verifiedWav(t.fileHash).first : t.filePath);
-        if (requiresWav && !file.isFile()) ++needsWav;
+        if (requiresWav && !file.isFile()) pendingWav.append(t.filePath);
         if (!file.isFile()) ++missing;
         else bytes += file.size();
     }
     return {{"tracks", unique.size()}, {"playlists", count}, {"audioBytes", bytes}, {"missing", missing},
-            {"needsWav", needsWav}};
+            {"needsWav", pendingWav.size()}, {"pendingWav", pendingWav}};
 }
 
 QList<qint64> PlaylistController::trackIds(qint64 playlistId) const {

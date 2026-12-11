@@ -71,15 +71,11 @@ void LibraryController::importAsync(const QList<QUrl>& urls, qint64 playlistId) 
                 const auto track = library::AudioImportService::readMetadata(files[i], &m_cancelImport);
                 if (m_cancelImport.loadRelaxed()) break;
                 if (track.fileHash.isEmpty()) { ++failed; continue; }
-                qint64 id = repository.idByHash(track.fileHash);
-                if (id == 0) id = repository.idByPath(track.filePath);
-                if (id > 0) {
-                    ++skipped;
-                } else {
-                    id = repository.insertTrack(track);
-                    if (id > 0) ++imported;
-                    else ++failed;
-                }
+                bool changed = false;
+                const auto id = repository.importTrack(track, &changed);
+                if (!id) ++failed;
+                else if (changed) ++imported;
+                else ++skipped;
                 if (playlistId > 0 && id > 0) trackIds.append(id);
             }
         }
@@ -127,6 +123,8 @@ QVariant LibraryController::data(const QModelIndex& index, int role) const {
     case AnalysisStatusRole: return static_cast<int>(t.analysisStatus);
     case FilePathRole: return t.filePath;
     case MissingRole: return !QFileInfo(t.filePath).isFile();
+    case BpmTaggedRole: return t.bpmTagged;
+    case BpmDetectedRole: return t.bpmDetected;
     default: return {};
     }
 }
@@ -144,6 +142,9 @@ QHash<int, QByteArray> LibraryController::roleNames() const {
             {KeyRole, "key"},
             {AnalysisStatusRole, "analysisStatus"},
             {FilePathRole, "filePath"},
+            {MissingRole, "missing"},
+            {BpmTaggedRole, "bpmTagged"},
+            {BpmDetectedRole, "bpmDetected"},
     };
 }
 
@@ -180,18 +181,9 @@ int LibraryController::importFiles(const QList<QUrl>& urls) {
             ++skipped;
             continue;
         }
-        const bool duplicate = repository.existsByHash(track.fileHash) ||
-                repository.existsByPath(track.filePath);
-        if (duplicate) {
-            ++skipped;
-            continue;
-        }
-
-        if (repository.insertTrack(track) != 0) {
-            ++imported;
-        } else {
-            ++skipped;
-        }
+        bool changed = false;
+        if (repository.importTrack(track, &changed) && changed) ++imported;
+        else ++skipped;
     }
 
     reload();
@@ -241,13 +233,23 @@ int LibraryController::removeMissing(const QList<qint64>& ids) {
     const QSet<qint64> confirmed(ids.begin(), ids.end());
     auto missing = missingTrackIds();
     missing.removeIf([&](qint64 id) { return !confirmed.contains(id); });
-    if (missing.isEmpty()) return 0;
+    return removeTracks(missing);
+}
+
+int LibraryController::removeTracks(const QList<qint64>& ids) {
+    if (m_importing) return -1;
+    const QSet<qint64> selected(ids.begin(), ids.end());
+    QList<qint64> existing;
+    for (const auto& track : m_tracks) {
+        if (selected.contains(track.id)) existing.append(track.id);
+    }
+    if (existing.isEmpty()) return 0;
 
     library::TrackRepository repository(m_db);
-    if (!repository.removeTracks(missing)) return -1;
+    if (!repository.removeTracks(existing)) return -1;
     reload();
     emit tracksRemoved();
-    return missing.size();
+    return existing.size();
 }
 
 bool LibraryController::trackMissing(qint64 trackId) const {

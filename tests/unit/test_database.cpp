@@ -160,6 +160,168 @@ class TestDatabase : public QObject {
         QVERIFY(!repo.existsByHash(QStringLiteral("missing")));
     }
 
+    // Same path with different bytes is a replacement, not a duplicate: the old
+    // analysis and the WAV converted from the old bytes must not survive.
+    void replacingContentAtTheSamePathInvalidatesAnalysisAndConversion() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        library::DatabaseManager db(dir.path() + QStringLiteral("/test.db"));
+        QString error;
+        QVERIFY2(db.open(&error), qPrintable(error));
+        library::TrackRepository repo(db);
+
+        core::Track original;
+        original.title = QStringLiteral("Loop");
+        original.filePath = QStringLiteral("/music/loop.flac");
+        original.fileHash = QStringLiteral("hash-old");
+        original.bpm = 128.0;
+        bool changed = false;
+        const qint64 id = repo.importTrack(original, &changed);
+        QVERIFY(id > 0);
+        QVERIFY(changed);
+
+        // The old bytes own the analysis and the converted WAV.
+        core::Track analysed = repo.tracksByIds({id}).first();
+        analysed.analysisStatus = core::AnalysisStatus::Analyzed;
+        analysed.musicalKey = QStringLiteral("8A");
+        core::Beat beat;
+        beat.time = 0.5;
+        beat.number = 1;
+        beat.tempo = 128.0;
+        QVERIFY(repo.saveAnalysis(analysed, {beat}, QByteArray(4, 'x')));
+        QVERIFY(repo.registerVerifiedWav(QStringLiteral("hash-old"),
+                dir.path() + QStringLiteral("/loop.wav"), QStringLiteral("wav-old")));
+
+        core::Track replaced = original;
+        replaced.fileHash = QStringLiteral("hash-new");
+        replaced.bpm = 90.0;
+        changed = false;
+        QCOMPARE(repo.importTrack(replaced, &changed), id);
+        QVERIFY(changed);
+
+        const core::Track stored = repo.tracksByIds({id}).first();
+        QCOMPARE(stored.fileHash, QStringLiteral("hash-new"));
+        QCOMPARE(stored.bpm, 90.0);
+        QCOMPARE(stored.analysisStatus, core::AnalysisStatus::NotAnalyzed);
+        QVERIFY(repo.beats(id).isEmpty());
+        QCOMPARE(repo.verifiedWav(QStringLiteral("hash-new")).first, QString());
+        QCOMPARE(repo.verifiedWav(QStringLiteral("hash-old")).first,
+                dir.path() + QStringLiteral("/loop.wav"));
+
+        // Re-importing the same bytes again is a duplicate and changes nothing.
+        changed = true;
+        QCOMPARE(repo.importTrack(replaced, &changed), id);
+        QVERIFY(!changed);
+    }
+
+    void keepsTaggedAndEstimatedBpmApart() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        library::DatabaseManager db(dir.path() + QStringLiteral("/test.db"));
+        QString error;
+        QVERIFY2(db.open(&error), qPrintable(error));
+        library::TrackRepository repo(db);
+
+        core::Track track;
+        track.title = QStringLiteral("Tagged");
+        track.filePath = QStringLiteral("/music/tagged.flac");
+        track.fileHash = QStringLiteral("tagged-hash");
+        track.bpmTagged = 90.0;
+        track.bpmDetected = 120.185;
+        track.bpm = core::effectiveBpm(track);
+        QCOMPARE(track.bpm, 90.0);
+        const qint64 id = repo.insertTrack(track);
+        QVERIFY(id > 0);
+
+        core::Track stored = repo.tracksByIds({id}).first();
+        QCOMPARE(stored.bpmTagged, 90.0);
+        QCOMPARE(stored.bpmDetected, 120.185);
+        QCOMPARE(stored.bpm, 90.0);
+
+        // Choosing the estimate moves the effective value, not the tag.
+        stored.bpmSource = core::BpmSource::Detected;
+        stored.bpm = core::effectiveBpm(stored);
+        QCOMPARE(stored.bpm, 120.185);
+        QVERIFY(repo.updateTrack(stored));
+
+        const core::Track chosen = repo.tracksByIds({id}).first();
+        QCOMPARE(chosen.bpmSource, core::BpmSource::Detected);
+        QCOMPARE(chosen.bpm, 120.185);
+        QCOMPARE(chosen.bpmTagged, 90.0);
+
+        // A source with no value on its side falls back instead of going silent.
+        core::Track fallback = chosen;
+        fallback.bpmSource = core::BpmSource::Tagged;
+        fallback.bpmDetected = 0.0;
+        QCOMPARE(core::effectiveBpm(fallback), 90.0);
+        // A row migrated from the single-column schema has no provenance at all:
+        // the stored effective value survives until analysis fills both sides.
+        fallback.bpmTagged = 0.0;
+        QCOMPARE(core::effectiveBpm(fallback), 120.185);
+    }
+
+    // A v4 database has one bpm column and no provenance. Migration must not
+    // invent a side: the old value survives and both new columns stay empty.
+    void migrationDoesNotFabricateProvenance() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        library::DatabaseManager db(dir.path() + QStringLiteral("/test.db"));
+        QString error;
+        QVERIFY2(db.open(&error), qPrintable(error));
+        QSqlQuery insert(db.database());
+        QVERIFY(insert.exec(QStringLiteral(
+                "INSERT INTO tracks (title, file_path, file_hash, bpm, analysis_status) "
+                "VALUES ('Legacy', '/m/legacy.flac', 'legacy-hash', 90, 2)")));
+        library::TrackRepository repo(db);
+        const QList<core::Track> tracks = repo.allTracks();
+        QCOMPARE(tracks.size(), 1);
+        QCOMPARE(tracks.first().bpm, 90.0);
+        QCOMPARE(tracks.first().bpmTagged, 0.0);
+        QCOMPARE(tracks.first().bpmDetected, 0.0);
+        QCOMPARE(core::effectiveBpm(tracks.first()), 90.0);
+    }
+
+    // The real v4 shape: no provenance columns and no v5 row. Reopening must
+    // add them through ALTER TABLE without inventing a side.
+    void upgradesV4ProvenanceColumnsWithoutFabricating() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.path() + QStringLiteral("/test.db");
+        {
+            library::DatabaseManager db(path);
+            QString error;
+            QVERIFY2(db.open(&error), qPrintable(error));
+            QSqlQuery insert(db.database());
+            QVERIFY(insert.exec(QStringLiteral(
+                    "INSERT INTO tracks (title, file_path, file_hash, bpm, analysis_status) "
+                    "VALUES ('Legacy', '/m/legacy.flac', 'legacy-hash', 90, 2)")));
+            QSqlQuery drop(db.database());
+            QVERIFY(drop.exec(QStringLiteral("ALTER TABLE tracks DROP COLUMN bpm_source")));
+            QVERIFY(drop.exec(QStringLiteral("ALTER TABLE tracks DROP COLUMN bpm_detected")));
+            QVERIFY(drop.exec(QStringLiteral("ALTER TABLE tracks DROP COLUMN bpm_tagged")));
+            QVERIFY(drop.exec(QStringLiteral("DELETE FROM schema_version WHERE version=5")));
+        }
+
+        library::DatabaseManager reopened(path);
+        QString error;
+        QVERIFY2(reopened.open(&error), qPrintable(error));
+        library::TrackRepository repo(reopened);
+        const QList<core::Track> tracks = repo.allTracks();
+        QCOMPARE(tracks.size(), 1);
+        QCOMPARE(tracks.first().bpm, 90.0);
+        QCOMPARE(tracks.first().bpmTagged, 0.0);
+        QCOMPARE(tracks.first().bpmDetected, 0.0);
+        QCOMPARE(core::effectiveBpm(tracks.first()), 90.0);
+
+        QSqlQuery columns(reopened.database());
+        QVERIFY(columns.exec(QStringLiteral("PRAGMA table_info(tracks)")));
+        QStringList names;
+        while (columns.next()) names.append(columns.value(1).toString());
+        QVERIFY(names.contains(QStringLiteral("bpm_tagged")));
+        QVERIFY(names.contains(QStringLiteral("bpm_detected")));
+        QVERIFY(names.contains(QStringLiteral("bpm_source")));
+    }
+
     void migrationIsIdempotent() {
         QTemporaryDir dir;
         const QString path = dir.path() + QStringLiteral("/test.db");

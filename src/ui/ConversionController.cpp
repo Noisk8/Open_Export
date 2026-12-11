@@ -1,3 +1,4 @@
+#include "library/AudioImportService.h"
 #include "ui/ConversionController.h"
 
 #include <QDir>
@@ -87,14 +88,14 @@ void ConversionController::setStatus(const QString& text) {
     emit statusTextChanged();
 }
 
-void ConversionController::collectFlacFiles(const QString& directory, QStringList& out) const {
+void ConversionController::collectSourceFiles(const QString& directory, QStringList& out) const {
     QDir dir(directory);
     const QFileInfoList entries =
-            dir.entryInfoList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot);
+            dir.entryInfoList(QDir::Files | QDir::Dirs | QDir::NoSymLinks | QDir::NoDotAndDotDot);
     for (const QFileInfo& info : entries) {
         if (info.isDir()) {
-            collectFlacFiles(info.absoluteFilePath(), out);
-        } else if (info.suffix().compare(QStringLiteral("flac"), Qt::CaseInsensitive) == 0) {
+            collectSourceFiles(info.absoluteFilePath(), out);
+        } else if (library::AudioImportService::needsVerifiedWav(info.filePath(), true)) {
             out.append(info.absoluteFilePath());
         }
     }
@@ -151,10 +152,16 @@ void ConversionController::addFiles(const QList<QUrl>& urls) {
         const QFileInfo info(path);
         if (info.isDir()) {
             addFolder(path);
-        } else if (info.suffix().compare(QStringLiteral("flac"), Qt::CaseInsensitive) == 0) {
+        } else if (library::AudioImportService::needsVerifiedWav(info.filePath(), true)) {
             appendFile(info.absoluteFilePath());
         }
     }
+}
+
+void ConversionController::addPaths(const QStringList& paths) {
+    QList<QUrl> urls;
+    for (const auto& path : paths) urls.append(QUrl::fromLocalFile(path));
+    addFiles(urls);
 }
 
 void ConversionController::addFolder(const QString& path) {
@@ -164,7 +171,7 @@ void ConversionController::addFolder(const QString& path) {
     const QString normalized = QUrl(path).isLocalFile()
             ? QUrl(path).toLocalFile() : path;
     QStringList files;
-    collectFlacFiles(normalized, files);
+    collectSourceFiles(normalized, files);
     for (const QString& file : files) {
         appendFile(file);
     }

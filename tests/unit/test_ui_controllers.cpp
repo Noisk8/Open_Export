@@ -7,6 +7,8 @@
 #include <QDir>
 #include <QSignalSpy>
 #include <QQuickWindow>
+#include <QQuickItem>
+#include <QSettings>
 #include <QSqlQuery>
 #include <QTimer>
 #include <QDataStream>
@@ -166,6 +168,21 @@ class TestUiControllers : public QObject {
         QCOMPARE(lists.trackIds(a), QList<qint64>{1});
     }
 
+    void removesSelectedSongAndKeepsAudio() {
+        auto f = makeFixture();
+        QVERIFY(f);
+        const auto playlist = f->playlists->createPlaylist("Second set");
+        QVERIFY(f->playlists->addTrack(playlist, 1));
+        connect(f->library.get(), &ui::LibraryController::tracksRemoved,
+                f->playlists.get(), &ui::PlaylistController::reload);
+        QCOMPARE(f->library->removeTracks({1, 1, 999}), 1);
+        QCOMPARE(f->library->trackCount(), 0);
+        QCOMPARE(f->playlists->totalTrackCount(), 0);
+        QFile original(f->dir.filePath("a.mp3"));
+        QVERIFY(original.open(QIODevice::ReadOnly));
+        QCOMPARE(original.readAll(), QByteArray("ID3 fake audio"));
+    }
+
     void removesOnlyConfirmedTracksStillMissing() {
         auto f = makeFixture();
         QVERIFY(f);
@@ -200,6 +217,8 @@ class TestUiControllers : public QObject {
     void fullInterfaceLoadsWithRealModels() {
         auto f = makeFixture();
         QVERIFY(f);
+        QCoreApplication::setOrganizationName("OpenDeckTests");
+        QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, f->dir.path());
         ui::TrackFilterModel tracks(*f->library, *f->playlists);
         ui::AnalysisController analysis(*f->db);
         ui::ConversionController converter;
@@ -247,6 +266,42 @@ class TestUiControllers : public QObject {
             QTest::qWait(50);
             window->grabWindow().save(qEnvironmentVariable("ODE_UI_SCREENSHOT") + ".small.png");
         }
+        auto* trackWindow = qobject_cast<QQuickWindow*>(root.get());
+        QVERIFY(trackWindow);
+        auto findVisual = [](auto&& self, QQuickItem* parent, const QString& name) -> QQuickItem* {
+            if (parent->objectName() == name) return parent;
+            for (auto* item : parent->childItems())
+                if (auto* match = self(self, item, name)) return match;
+            return nullptr;
+        };
+        auto header = [&](const QString& name) {
+            return findVisual(findVisual, trackWindow->contentItem(), "header_" + name);
+        };
+        auto* titleHeader = header("title");
+        auto* numberHeader = header("number");
+        QVERIFY(titleHeader && numberHeader);
+        auto center = [](QQuickItem* item) {
+            return item->mapToScene(item->boundingRect().center()).toPoint();
+        };
+        QTest::mousePress(trackWindow, Qt::LeftButton, {}, center(titleHeader));
+        QTest::mouseMove(trackWindow, center(numberHeader));
+        QTest::mouseRelease(trackWindow, Qt::LeftButton, {}, center(numberHeader));
+        QTRY_VERIFY(header("title") && header("number") && center(header("title")).x() < center(header("number")).x());
+
+        auto* button = root->findChild<QQuickItem*>("deletePlaylist");
+        auto* confirmation = root->findChild<QObject*>("deletePlaylistDialog");
+        QVERIFY(button && confirmation);
+        const QPoint deletePoint = center(button);
+        QVERIFY(trackWindow->geometry().size().width() > deletePoint.x());
+        QTest::mouseClick(trackWindow, Qt::LeftButton, {}, deletePoint);
+        QTRY_VERIFY(confirmation->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(confirmation, "reject"));
+        QCOMPARE(tracks.playlistId(), set);
+        QTest::mouseClick(trackWindow, Qt::LeftButton, {}, deletePoint);
+        QTRY_VERIFY(confirmation->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(confirmation, "accept"));
+        QCOMPARE(tracks.playlistId(), 0);
+        QCOMPARE(f->library->trackCount(), 1);
         exporter.setProperty("allPlaylists", false);
         exporter.setProperty("selectedPlaylists", QVariant::fromValue(QList<qint64>{set}));
         QVERIFY(QMetaObject::invokeMethod(root.get(), "doExport", Q_ARG(QVariant, QVariant(f->dir.path()))));

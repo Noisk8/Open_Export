@@ -42,7 +42,7 @@ Estados posibles:
 | Exportación incremental | `STRUCTURALLY_VALIDATED` |
 | Relocalización de pistas tras cambio de punto de montaje | `STRUCTURALLY_VALIDATED` |
 | Exportación coherente con pistas de audio ausentes | `STRUCTURALLY_VALIDATED` |
-| Conversión FLAC → WAV sin pérdida | `STRUCTURALLY_VALIDATED` |
+| Conversión FLAC → WAV PCM estéreo, 16 bits / 44,1 kHz | `STRUCTURALLY_VALIDATED` |
 | Empaquetado TGZ / DEB | `STRUCTURALLY_VALIDATED` |
 | `exportLibrary.db` (OneLibrary / Device Library Plus) | `STRUCTURALLY_VALIDATED` (abierto con SQLCipher 4.13 real) |
 | `exportExt.pdb` (My Tags) | `EXPERIMENTAL` (opcional por JSON) |
@@ -103,3 +103,27 @@ tres cosas, y las tres están implementadas:
 Lo que **no** se ha probado todavía es si un reproductor real acepta lo que se
 genera. Ese es el siguiente paso: exportar la biblioteca de pruebas a una
 memoria FAT32 y probarlo en el hardware.
+
+### Preparar un USB para cabinas de varias generaciones
+
+Usa un USB FAT32 y activa tanto el perfil de audio XDJ-RX como OneLibrary.
+El exportador escribe las playlists en Device Library y, con esa opción,
+también en OneLibrary. La segunda base permite que equipos como el XDJ-AZ
+y el CDJ-3000X naveguen por las listas. [Guía oficial de exportación](https://cdn.rekordbox.com/files/20260317132052/OneLibrary-Compatible-USB-Device-Export-.pdf)
+
+Para material nuevo, WAV PCM entero estéreo de 16 bits y 44,1 kHz es una
+elección conservadora. El manual del XDJ-RX original especifica estos límites:
+
+| Audio | Frecuencia (kHz) | Codificación |
+|---|---|---|
+| WAV / AIFF | 44,1 / 48 | PCM sin comprimir, 16 o 24 bits |
+| MP3 | 32 / 44,1 / 48 | MPEG-1 Layer III, 32–320 kb/s, CBR o VBR |
+| AAC | 32 / 44,1 / 48 | MPEG-2 o MPEG-4 AAC-LC, 16–320 kb/s, CBR o VBR |
+
+El perfil usa ffprobe para verificar MP3, AAC y AIFF. Un M4A puede contener
+AAC o Apple Lossless. Para el XDJ-RX, prepara el Apple Lossless como WAV PCM
+antes de importarlo. Para FLAC, el proyecto puede usar una copia WAV verificada.
+[Manual del XDJ-RX, página 4](https://www.lndsonorisation.com/wp-content/uploads/XDJ-RX_manual_EN.pdf#page=4)
+
+El CDJ-2000NXS2 también reproduce FLAC y Apple Lossless, y admite PCM, FLAC
+y ALAC a 44,1/48/88,2/96 kHz y 16/24 bits. [Especificaciones de Pioneer DJ](https://www.pioneerdj.com/en/news/2016/meet-the-new-cdj-2000nxs2-and-djm-900nxs2/)

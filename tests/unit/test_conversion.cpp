@@ -25,7 +25,7 @@ using namespace opendeck;
 
 namespace {
 
-bool makeFlac(const QString& path) {
+bool makeFlac(const QString& path, bool multichannel = false) {
     QProcess ffmpeg;
     ffmpeg.start(QStringLiteral("ffmpeg"),
             {QStringLiteral("-y"),
@@ -33,7 +33,8 @@ bool makeFlac(const QString& path) {
                     QStringLiteral("-f"), QStringLiteral("lavfi"),
                     QStringLiteral("-i"), QStringLiteral("sine=frequency=440:duration=2"),
                     QStringLiteral("-c:a"), QStringLiteral("flac"),
-                    QStringLiteral("-sample_fmt"), QStringLiteral("s16"),
+                    QStringLiteral("-sample_fmt"), multichannel ? QStringLiteral("s32") : QStringLiteral("s16"),
+                    "-ac", multichannel ? "6" : "2", "-ar", multichannel ? "96000" : "44100",
                     QStringLiteral("-metadata"), QStringLiteral("title=Test Title"),
                     QStringLiteral("-metadata"), QStringLiteral("artist=Test Artist"),
                     QStringLiteral("-metadata"), QStringLiteral("album=Test Album"),
@@ -55,14 +56,21 @@ class TestConversion : public QObject {
     Q_OBJECT
 
   private slots:
-    void convertsFlacToWavWithoutLossAndKeepsMetadata() {
+    void convertsFlacForDjPlayback_data() {
+        QTest::addColumn<bool>("multichannel");
+        QTest::newRow("native PCM") << false;
+        QTest::newRow("96 kHz 24-bit surround") << true;
+    }
+
+    void convertsFlacForDjPlayback() {
+        QFETCH(bool, multichannel);
         if (QStandardPaths::findExecutable(QStringLiteral("ffmpeg")).isEmpty()) {
             QSKIP("ffmpeg unavailable");
         }
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
         const QString flac = dir.path() + QStringLiteral("/source.flac");
-        QVERIFY(makeFlac(flac));
+        QVERIFY(makeFlac(flac, multichannel));
 
         ui::ConversionController converter;
         converter.setOutputDirectory(dir.path());
@@ -88,9 +96,9 @@ class TestConversion : public QObject {
         // The controller reports a bit-exact conversion.
         const QModelIndex index = converter.index(0);
         QCOMPARE(converter.data(index, ui::ConversionController::StatusRole).toInt(), 2);
-        QVERIFY(converter.data(index, ui::ConversionController::LosslessRole).toBool());
+        QCOMPARE(converter.data(index, ui::ConversionController::LosslessRole).toBool(), !multichannel);
         QCOMPARE(converter.data(index, ui::ConversionController::SampleRateRole).toInt(), 44100);
-        QCOMPARE(converter.data(index, ui::ConversionController::ChannelsRole).toInt(), 1);
+        QCOMPARE(converter.data(index, ui::ConversionController::ChannelsRole).toInt(), 2);
         QCOMPARE(converter.data(index, ui::ConversionController::BitDepthRole).toInt(), 16);
         QVERIFY(converter.data(index, ui::ConversionController::TagCountRole).toInt() >= 5);
 
@@ -110,6 +118,10 @@ class TestConversion : public QObject {
         QVERIFY(properties.contains("DATE") || properties.contains("YEAR"));
         QVERIFY(properties.contains("ISRC"));
         const auto importedWav = library::AudioImportService::readMetadata(wav);
+        QCOMPARE(importedWav.channels, 2);
+        QCOMPARE(importedWav.sampleRate, 44100);
+        QCOMPARE(importedWav.sampleDepth, 16);
+        QVERIFY(library::AudioImportService::isIntegerPcmWav(wav));
         QVERIFY(!importedWav.isrc.isEmpty());
 
         library::DatabaseManager db(dir.filePath("library.db"));

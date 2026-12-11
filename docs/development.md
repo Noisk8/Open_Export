@@ -110,7 +110,7 @@ una prueba de ingeniería inversa verificable, y documentarse en `docs/`.
   fuerza una sola reescritura y que las pistas eliminadas se borran.
 * `ConversionController` / `ConversionWorker` convierten FLAC → WAV en un hilo
   aparte. `tests/unit/test_conversion.cpp` genera un FLAC real con ffmpeg,
-  comprueba que el PCM decodificado de ambos ficheros tiene el mismo SHA-256
+  comprueba que el PCM de ambos ficheros a 44,1 kHz, 16 bits y dos canales tiene el mismo SHA-256
   y que los tags (incluido ISRC) sobreviven al WAV.
 * Todos los workers usan el mismo patrón: flag de cancelación atómico en el
   controlador + `QPointer` al worker, para evitar el *use-after-free* de

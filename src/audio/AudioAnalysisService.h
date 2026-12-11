@@ -24,7 +24,12 @@ namespace audio {
 class AudioAnalysisService {
   public:
     // Decodes and analyses a file. Never throws; check `ok` and `error`.
-    [[nodiscard]] static AnalysisResult analyze(const QString& filePath, const QAtomicInteger<bool>* cancel = nullptr);
+    //
+    // `useTaggedTempo` chooses which BPM the beat grid is built from: the tag
+    // read from the file when it has one, or the detector's estimate. It never
+    // changes `AnalysisResult::bpm`, which is always the estimate, so callers
+    // can keep the tag and the estimate side by side.
+    [[nodiscard]] static AnalysisResult analyze(const QString& filePath, const QAtomicInteger<bool>* cancel = nullptr, bool useTaggedTempo = true);
 
     // True when an ffmpeg executable is reachable.
     [[nodiscard]] static bool ffmpegAvailable();

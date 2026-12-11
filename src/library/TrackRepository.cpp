@@ -24,7 +24,7 @@ constexpr const char* kTrackColumns =
         "id, title, artist, album, genre, label, comment, isrc, mix_name, composer, "
         "year, duration, file_path, file_hash, sample_rate, sample_depth, bitrate, "
         "channels, bpm, musical_key, track_number, disc_number, rating, color_id, "
-        "analysis_status, created_at, date_added";
+        "analysis_status, created_at, date_added, bpm_tagged, bpm_detected, bpm_source";
 } // namespace
 
 TrackRepository::TrackRepository(DatabaseManager& db) : m_db(db) {
@@ -37,12 +37,12 @@ qint64 TrackRepository::insertTrack(const core::Track& track) {
             (title, artist, album, genre, label, comment, isrc, mix_name, composer,
              year, duration, file_path, file_hash, sample_rate, sample_depth, bitrate,
              channels, bpm, musical_key, track_number, disc_number, rating, color_id,
-             analysis_status, date_added)
+             analysis_status, date_added, bpm_tagged, bpm_detected, bpm_source)
         VALUES
             (:title, :artist, :album, :genre, :label, :comment, :isrc, :mix_name, :composer,
              :year, :duration, :file_path, :file_hash, :sample_rate, :sample_depth, :bitrate,
              :channels, :bpm, :musical_key, :track_number, :disc_number, :rating, :color_id,
-             :analysis_status, :date_added)
+             :analysis_status, :date_added, :bpm_tagged, :bpm_detected, :bpm_source)
     )SQL"));
     q.bindValue(QStringLiteral(":title"), text(track.title));
     q.bindValue(QStringLiteral(":artist"), text(track.artist));
@@ -75,12 +75,44 @@ qint64 TrackRepository::insertTrack(const core::Track& track) {
                                                       ? track.createdAt.toString(Qt::ISODate)
                                                       : QDateTime::currentDateTime()
                                                                 .toString(Qt::ISODate))));
+    q.bindValue(QStringLiteral(":bpm_tagged"), track.bpmTagged);
+    q.bindValue(QStringLiteral(":bpm_detected"), track.bpmDetected);
+    q.bindValue(QStringLiteral(":bpm_source"), static_cast<int>(track.bpmSource));
 
     if (!q.exec()) {
         qWarning("No se pudo insertar la pista: %s", qPrintable(q.lastError().text()));
         return 0;
     }
     return q.lastInsertId().toLongLong();
+}
+
+qint64 TrackRepository::importTrack(core::Track track, bool* changed) {
+    *changed = false;
+    Savepoint transaction(m_db.database());
+    if (!transaction.valid() || track.fileHash.isEmpty()) return 0;
+    const auto byPath = idByPath(track.filePath);
+    const auto byHash = idByHash(track.fileHash);
+    if (byHash) {
+        if (byPath && byPath != byHash) return 0;
+        return transaction.commit() ? byHash : 0;
+    }
+    if (byPath) {
+        const auto old = tracksByIds({byPath});
+        if (old.size() != 1) return 0;
+        track.id = byPath;
+        track.colorId = old.first().colorId;
+        track.rating = old.first().rating;
+        QSqlQuery update(m_db.database());
+        update.prepare("UPDATE tracks SET file_hash=? WHERE id=?");
+        update.addBindValue(track.fileHash);
+        update.addBindValue(byPath);
+        if (!update.exec() || !saveAnalysis(track, {}, {})) return 0;
+    } else {
+        track.id = insertTrack(track);
+    }
+    if (!track.id || !transaction.commit()) return 0;
+    *changed = true;
+    return track.id;
 }
 
 bool TrackRepository::removeTracks(const QList<qint64>& ids) {
@@ -106,7 +138,8 @@ bool TrackRepository::updateTrack(const core::Track& track) {
             sample_depth = :sample_depth, bitrate = :bitrate, channels = :channels,
             bpm = :bpm, musical_key = :musical_key, track_number = :track_number,
             disc_number = :disc_number, rating = :rating, color_id = :color_id,
-            analysis_status = :analysis_status
+            analysis_status = :analysis_status, bpm_tagged = :bpm_tagged,
+            bpm_detected = :bpm_detected, bpm_source = :bpm_source
         WHERE id = :id
     )SQL"));
     q.bindValue(QStringLiteral(":id"), track.id);
@@ -134,6 +167,9 @@ bool TrackRepository::updateTrack(const core::Track& track) {
     q.bindValue(QStringLiteral(":color_id"), track.colorId);
     q.bindValue(QStringLiteral(":analysis_status"),
             static_cast<int>(track.analysisStatus));
+    q.bindValue(QStringLiteral(":bpm_tagged"), track.bpmTagged);
+    q.bindValue(QStringLiteral(":bpm_detected"), track.bpmDetected);
+    q.bindValue(QStringLiteral(":bpm_source"), static_cast<int>(track.bpmSource));
     return q.exec();
 }
 
@@ -166,6 +202,9 @@ core::Track TrackRepository::readTrack(const QSqlQuery& q) const {
     t.analysisStatus = static_cast<core::AnalysisStatus>(q.value(24).toInt());
     t.createdAt = q.value(25).toDateTime();
     t.dateAdded = q.value(26).toDateTime();
+    t.bpmTagged = q.value(27).toDouble();
+    t.bpmDetected = q.value(28).toDouble();
+    t.bpmSource = static_cast<core::BpmSource>(q.value(29).toInt());
     if (!t.dateAdded.isValid()) {
         t.dateAdded = t.createdAt;
     }
@@ -392,6 +431,16 @@ QByteArray TrackRepository::waveform(qint64 trackId, int channel) const {
 
 bool TrackRepository::storeWaveform(qint64 trackId, int channel, const QByteArray& peaks) {
     QSqlQuery q(m_db.database());
+    // An empty waveform means "no waveform": the column is NOT NULL, so binding
+    // an empty blob would fail with a constraint error and abort the analysis
+    // reset that nulls it after a content change.
+    if (peaks.isEmpty()) {
+        q.prepare(QStringLiteral(
+                "DELETE FROM track_waveform WHERE track_id = :t AND channel = :c"));
+        q.bindValue(QStringLiteral(":t"), trackId);
+        q.bindValue(QStringLiteral(":c"), channel);
+        return q.exec();
+    }
     q.prepare(QStringLiteral(
             "INSERT INTO track_waveform (track_id, channel, peaks) VALUES (:t, :c, :p) "
             "ON CONFLICT(track_id, channel) DO UPDATE SET peaks = :p"));

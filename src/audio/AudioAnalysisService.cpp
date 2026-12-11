@@ -1,4 +1,5 @@
 #include "audio/AudioAnalysisService.h"
+#include "library/AudioImportService.h"
 #include "core/ProcessWait.h"
 
 #include <QByteArray>
@@ -63,8 +64,14 @@ void fft(std::vector<std::complex<float>>& data) {
     }
 }
 
-// Decodes the file to mono 32 bit float PCM with ffmpeg.
-std::vector<float> decode(const QString& filePath, QString* error, const QAtomicInteger<bool>* cancel) {
+struct DecodedAudio {
+    qint64 count = 0;
+    std::vector<float> keySamples;
+    std::vector<double> envelope;
+    std::vector<float> peaks;
+};
+
+DecodedAudio decode(const QString& filePath, QString* error, const QAtomicInteger<bool>* cancel) {
     const QString program =
             QStandardPaths::findExecutable(QStringLiteral("ffmpeg"));
     if (program.isEmpty()) {
@@ -83,36 +90,41 @@ std::vector<float> decode(const QString& filePath, QString* error, const QAtomic
                     QStringLiteral("-ar"), QString::number(AudioAnalysisService::kSampleRate),
                     QStringLiteral("-f"), QStringLiteral("f32le"),
                     QStringLiteral("-")});
-    QByteArray raw;
-    if (!waitForProcess(process, 180000, cancel, error,
-            [&](const QByteArray& chunk) { raw.append(chunk); })) return {};
-    if (raw.size() < static_cast<int>(sizeof(float)) * 1024) {
-        *error = QStringLiteral("El audio decodificado es demasiado corto");
+    DecodedAudio audio;
+    QByteArray remainder;
+    double energy = 0, previous = 0;
+    constexpr int rate = AudioAnalysisService::kSampleRate;
+    constexpr int columns = AudioAnalysisService::kWaveformColumnsPerSecond;
+    const bool ok = waitForProcess(process, 180000, cancel, error, [&](const QByteArray& chunk) {
+        QByteArray bytes = remainder;
+        bytes.append(chunk);
+        const auto aligned = bytes.size() - bytes.size() % sizeof(float);
+        for (size_t offset = 0; offset < aligned; offset += sizeof(float)) {
+            float sample;
+            std::memcpy(&sample, bytes.constData() + offset, sizeof(sample));
+            if (audio.count < rate * kChromaSeconds) audio.keySamples.push_back(sample);
+            const size_t column = audio.count * columns / rate;
+            if (column == audio.peaks.size()) audio.peaks.push_back(0);
+            audio.peaks[column] = std::max(audio.peaks[column], std::abs(sample));
+            energy += static_cast<double>(sample) * sample;
+            if (++audio.count % kHopSize == 0) {
+                const double rms = std::sqrt(energy / kHopSize);
+                audio.envelope.push_back(std::max(0.0, rms - previous));
+                previous = rms;
+                energy = 0;
+            }
+        }
+        remainder = bytes.mid(aligned);
+    });
+    if (!ok) return {};
+    if (audio.count < 1024 || !remainder.isEmpty()) {
+        *error = QStringLiteral("El PCM decodificado es incompleto o demasiado corto");
         return {};
     }
-    std::vector<float> samples(raw.size() / static_cast<int>(sizeof(float)));
-    std::memcpy(samples.data(), raw.constData(), samples.size() * sizeof(float));
-    return samples;
+    return audio;
 }
 
-// Positive spectral flux of the RMS energy: a cheap onset envelope.
-std::vector<double> onsetEnvelope(const std::vector<float>& samples) {
-    const int frames = static_cast<int>(samples.size()) / kHopSize;
-    std::vector<double> envelope(static_cast<size_t>(std::max(0, frames)), 0.0);
-    double previous = 0.0;
-
-    for (int frame = 0; frame < frames; ++frame) {
-        double sum = 0.0;
-        const int start = frame * kHopSize;
-        for (int i = 0; i < kHopSize; ++i) {
-            const double value = samples[static_cast<size_t>(start + i)];
-            sum += value * value;
-        }
-        const double rms = std::sqrt(sum / kHopSize);
-        envelope[static_cast<size_t>(frame)] = std::max(0.0, rms - previous);
-        previous = rms;
-    }
-
+void normalizeEnvelope(std::vector<double>& envelope) {
     // Normalise so that autocorrelations of different tracks are comparable.
     double mean = 0.0;
     for (const double value : envelope) {
@@ -130,18 +142,18 @@ std::vector<double> onsetEnvelope(const std::vector<float>& samples) {
             value /= deviation;
         }
     }
-    return envelope;
+
 }
 
 struct Tempo {
-    double bpm = 0.0;
-    int periodFrames = 0;
+    double bpm = 0.0;         // the value the grid is built from
+    double detectedBpm = 0.0; // what the audio actually says, always reported
     int offsetFrames = 0;
 };
 
 // Tempo from the autocorrelation of the onset envelope, reinforced with the
 // first harmonics so that half/double time is less likely to win.
-Tempo detectTempo(const std::vector<double>& envelope) {
+Tempo detectTempo(const std::vector<double>& envelope, double taggedBpm) {
     Tempo result;
     const double framesPerSecond =
             static_cast<double>(AudioAnalysisService::kSampleRate) / kHopSize;
@@ -164,39 +176,67 @@ Tempo detectTempo(const std::vector<double>& envelope) {
         correlation[static_cast<size_t>(lag)] = sum / (size - lag);
     }
 
-    int bestLag = minLag;
+    double bestLag = minLag;
     double bestScore = -1e30;
-    for (int lag = minLag; lag <= maxLag; ++lag) {
-        double score = correlation[static_cast<size_t>(lag)];
-        for (int harmonic = 2; harmonic <= 4; ++harmonic) {
-            const int index = lag * harmonic;
-            if (index <= maxCorrelation) {
-                score += correlation[static_cast<size_t>(index)] / harmonic;
-            }
+    // Fractional periods prevent rounding a 120 BPM beat to 21 or 22 frames.
+    for (double lag = minLag; lag <= std::min(maxLag, maxCorrelation); lag += 0.05) {
+        double score = 0.0;
+        for (int harmonic = 1; harmonic <= 4; ++harmonic) {
+            const double position = lag * harmonic;
+            const int left = static_cast<int>(position);
+            if (left + 1 > maxCorrelation) break;
+            const double fraction = position - left;
+            score += ((1.0 - fraction) * correlation[left]
+                    + fraction * correlation[left + 1]) / harmonic;
         }
         if (score > bestScore) {
             bestScore = score;
             bestLag = lag;
         }
     }
-
-    double bpm = framesPerSecond * 60.0 / bestLag;
-    // Gentle octave correction towards the range of club music.
-    if (bpm < 80.0) {
-        bpm *= 2.0;
-        bestLag = std::max(1, bestLag / 2);
-    } else if (bpm > 190.0) {
-        bpm /= 2.0;
-        bestLag = std::min(maxLag * 4, bestLag * 2);
+    // A pulse train also correlates at two beats. Prefer the shorter period
+    // when onsets support it, including when the half-period spans two bins.
+    const double half = bestLag / 2;
+    if (half >= minLag && bestScore > 0) {
+        const int left = static_cast<int>(half);
+        const double peak = correlation[left] + correlation[left + 1];
+        const int full = static_cast<int>(std::lround(bestLag));
+        if (peak > 0.7 * correlation[full]) bestLag = half;
     }
+    const bool tagged = std::isfinite(taggedBpm) && taggedBpm >= 1 && taggedBpm <= 655.35;
+    // The estimate is derived from the audio alone: a tag must not change how
+    // the detector works, only which tempo the grid is built from.
+    if (bestScore <= 0.0) return result;
+    // Measure across several beats to reduce frame quantization and grid drift.
+    const int intervals = std::min(16, static_cast<int>(size / (2 * bestLag)));
+    if (intervals >= 4) {
+        const double expected = bestLag * intervals;
+        const int radius = static_cast<int>(std::ceil(std::min(bestLag / 4, intervals * 0.5)));
+        double strongest = 0;
+        for (int lag = std::lround(expected) - radius; lag <= std::lround(expected) + radius; ++lag) {
+            double sum = 0;
+            for (int i = lag; i < size; ++i) sum += envelope[i] * envelope[i - lag];
+            const double score = sum / (size - lag);
+            if (score > strongest) {
+                strongest = score;
+                bestLag = static_cast<double>(lag) / intervals;
+            }
+        }
+    }
+    // The estimate is always reported, even when the tag drives the grid: the
+    // caller stores both and lets the user choose which one to use.
+    const double detected = framesPerSecond * 60.0 / bestLag;
+    result.detectedBpm = detected;
+    if (tagged) bestLag = framesPerSecond * 60.0 / taggedBpm;
+    const double bpm = tagged ? taggedBpm : detected;
 
     // Find the phase that lines up with the strongest onsets.
     int bestOffset = 0;
     double bestPhase = -1e30;
     for (int offset = 0; offset < bestLag; ++offset) {
         double sum = 0.0;
-        for (int beat = offset; beat < size; beat += bestLag) {
-            sum += envelope[static_cast<size_t>(beat)];
+        for (double beat = offset; std::lround(beat) < size; beat += bestLag) {
+            sum += envelope[static_cast<size_t>(std::lround(beat))];
         }
         if (sum > bestPhase) {
             bestPhase = sum;
@@ -205,7 +245,6 @@ Tempo detectTempo(const std::vector<double>& envelope) {
     }
 
     result.bpm = bpm;
-    result.periodFrames = bestLag;
     result.offsetFrames = bestOffset;
     return result;
 }
@@ -213,7 +252,7 @@ Tempo detectTempo(const std::vector<double>& envelope) {
 // Builds the beat grid of the whole track from the estimated tempo and phase.
 QList<core::Beat> buildBeatGrid(const Tempo& tempo, double duration) {
     QList<core::Beat> beats;
-    if (tempo.bpm <= 0.0 || tempo.periodFrames <= 0) {
+    if (tempo.bpm <= 0.0) {
         return beats;
     }
     const double period = 60.0 / tempo.bpm;
@@ -232,27 +271,8 @@ QList<core::Beat> buildBeatGrid(const Tempo& tempo, double duration) {
 
 // Peak envelope, 150 columns per second, scaled so that the loudest column
 // reaches 255. The ANLZ writer resamples it for the previews.
-QByteArray buildWaveform(const std::vector<float>& samples, double duration) {
-    const int columns = static_cast<int>(std::ceil(
-            duration * AudioAnalysisService::kWaveformColumnsPerSecond));
-    QByteArray peaks(columns, 0);
-    if (columns <= 0 || samples.empty()) {
-        return peaks;
-    }
-
-    std::vector<double> values(static_cast<size_t>(columns), 0.0);
-    const double secondsPerColumn = 1.0 / AudioAnalysisService::kWaveformColumnsPerSecond;
-    for (size_t i = 0; i < samples.size(); ++i) {
-        const int column = static_cast<int>(
-                (static_cast<double>(i) / AudioAnalysisService::kSampleRate)
-                / secondsPerColumn);
-        if (column < 0 || column >= columns) {
-            continue;
-        }
-        values[static_cast<size_t>(column)] =
-                std::max(values[static_cast<size_t>(column)],
-                        std::abs(static_cast<double>(samples[i])));
-    }
+QByteArray buildWaveform(const std::vector<float>& values) {
+    QByteArray peaks(values.size(), 0);
     double maximum = 0.0;
     for (const double value : values) {
         maximum = std::max(maximum, value);
@@ -260,7 +280,7 @@ QByteArray buildWaveform(const std::vector<float>& samples, double duration) {
     if (maximum < 1e-9) {
         maximum = 1.0;
     }
-    for (int i = 0; i < columns; ++i) {
+    for (int i = 0; i < peaks.size(); ++i) {
         peaks[i] = static_cast<char>(static_cast<unsigned char>(
                 std::min(255.0, values[static_cast<size_t>(i)] / maximum * 255.0)));
     }
@@ -354,23 +374,28 @@ bool AudioAnalysisService::ffmpegAvailable() {
     return !QStandardPaths::findExecutable(QStringLiteral("ffmpeg")).isEmpty();
 }
 
-AnalysisResult AudioAnalysisService::analyze(const QString& filePath, const QAtomicInteger<bool>* cancel) {
+AnalysisResult AudioAnalysisService::analyze(const QString& filePath, const QAtomicInteger<bool>* cancel, bool useTaggedTempo) {
     AnalysisResult result;
     QString error;
-    const std::vector<float> samples = decode(filePath, &error, cancel);
-    if (samples.empty()) {
+    auto audio = decode(filePath, &error, cancel);
+    if (audio.count == 0) {
         result.error = error;
         return result;
     }
 
-    result.duration = static_cast<double>(samples.size()) / kSampleRate;
-    const std::vector<double> envelope = onsetEnvelope(samples);
-    const Tempo tempo = detectTempo(envelope);
-    result.bpm = tempo.bpm;
+    result.duration = static_cast<double>(audio.count) / kSampleRate;
+    normalizeEnvelope(audio.envelope);
+    // The tag is read once and reported back, so the caller can keep it even
+    // after a migration lost the column: analysis restores it from the file.
+    const double taggedBpm =
+            library::AudioImportService::readMetadata(filePath, nullptr, false).bpmTagged;
+    const Tempo tempo = detectTempo(audio.envelope, useTaggedTempo ? taggedBpm : 0);
+    result.bpm = tempo.detectedBpm;
+    result.taggedBpm = taggedBpm;
     result.beats = buildBeatGrid(tempo, result.duration);
-    result.peaks = buildWaveform(samples, result.duration);
+    result.peaks = buildWaveform(audio.peaks);
     if (cancel && cancel->loadRelaxed()) return result;
-    result.musicalKey = detectKey(samples);
+    result.musicalKey = detectKey(audio.keySamples);
     result.ok = result.bpm > 0.0 && !result.peaks.isEmpty();
     return result;
 }

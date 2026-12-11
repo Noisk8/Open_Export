@@ -15,6 +15,15 @@ enum class AnalysisStatus {
     Failed = 3,
 };
 
+// Which BPM drives the beat grid and the export. The tag and the detector are
+// stored side by side; this is only the user's choice between them, and a
+// missing side falls back to the other one.
+enum class BpmSource {
+    Auto = 0,     // the tag when the file has one, the estimate otherwise
+    Tagged = 1,
+    Detected = 2,
+};
+
 // A single beat of the analysed beat grid.
 //
 // `number` is the position inside the bar (1 = downbeat, 2..4 = the other
@@ -73,7 +82,10 @@ struct Track {
     int sampleDepth = 0; // bits per sample
     int bitrate = 0;
     int channels = 0;
-    double bpm = 0.0;
+    double bpm = 0.0; // the effective value: what the grid and the export use
+    double bpmTagged = 0.0;   // TBPM from the file, never overwritten by analysis
+    double bpmDetected = 0.0; // estimate from the audio, never overwritten by a tag
+    BpmSource bpmSource = BpmSource::Auto;
     QString musicalKey; // Camelot notation, e.g. "8A"
     int trackNumber = 0;
     int discNumber = 0;
@@ -83,6 +95,27 @@ struct Track {
     QDateTime createdAt;
     QDateTime dateAdded;
 };
+
+// Resolves which stored BPM wins for the grid and the export. A source whose
+// value is missing falls back to the other one, and a row migrated from the
+// single-column schema keeps its old value until analysis fills both sides.
+inline double effectiveBpm(const Track& track) {
+    const bool tagged = track.bpmTagged > 0.0;
+    const bool detected = track.bpmDetected > 0.0;
+    switch (track.bpmSource) {
+    case BpmSource::Tagged:
+        if (tagged) return track.bpmTagged;
+        break;
+    case BpmSource::Detected:
+        if (detected) return track.bpmDetected;
+        break;
+    case BpmSource::Auto:
+        break;
+    }
+    if (tagged) return track.bpmTagged;
+    if (detected) return track.bpmDetected;
+    return track.bpm;
+}
 
 } // namespace core
 } // namespace opendeck

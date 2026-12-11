@@ -18,6 +18,7 @@ class TrackRepository {
     // Inserts a track and returns its new id (0 on failure).
     qint64 insertTrack(const core::Track& track);
 
+    qint64 importTrack(core::Track track, bool* changed);
     bool removeTracks(const QList<qint64>& ids);
 
     // Updates the mutable metadata of an existing track.

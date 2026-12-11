@@ -5,7 +5,10 @@
 #include <QPointer>
 #include <QString>
 
+#include <optional>
+
 #include "audio/AnalysisResult.h"
+#include "core/models/track.h"
 
 namespace opendeck {
 namespace library {
@@ -47,6 +50,9 @@ class AnalysisController : public QObject {
     // Useful after improving the detector (for example the BPM estimator).
     Q_INVOKABLE void reanalyzeAll();
     Q_INVOKABLE void analyzeTracks(const QList<qint64>& ids, bool useWavForFlac = false);
+    // Recomputes the estimate for these tracks and drives the grid from it, or
+    // switches their grid back to the tag. The two BPMs stay stored either way.
+    Q_INVOKABLE void chooseBpm(const QList<qint64>& ids, int source);
     Q_INVOKABLE void cancel();
 
     // Subscribes to the library's import/reload signals so that tracks added
@@ -73,7 +79,8 @@ class AnalysisController : public QObject {
     void onWorkerFinished(int analyzed, int failed);
 
   private:
-    void startAnalysis(const QList<qint64>* ids, bool useWavForFlac, bool forceReanalyze = false);
+    void startAnalysis(const QList<qint64>* ids, bool useWavForFlac, bool forceReanalyze = false,
+                       std::optional<core::BpmSource> source = std::nullopt);
     void updatePendingCount();
     void setStatus(const QString& text);
 
@@ -87,6 +94,9 @@ class AnalysisController : public QObject {
     int m_unscheduled = 0;
     int m_progress = 0;
     QString m_statusText;
+    // The source this run stores with the result; empty keeps whatever each
+    // track already had.
+    std::optional<core::BpmSource> m_source;
 };
 
 } // namespace ui

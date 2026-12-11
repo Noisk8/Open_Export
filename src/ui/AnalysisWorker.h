@@ -16,9 +16,17 @@ namespace ui {
 class AnalysisWorker : public QObject {
     Q_OBJECT
   public:
+    // One unit of work. The tempo source belongs to the job, not the batch:
+    // two tracks in the same run may use their tag and their estimate.
+    struct Job {
+        qint64 trackId = 0;
+        QString path;
+        bool useTaggedTempo = true;
+    };
+
     explicit AnalysisWorker(QObject* parent = nullptr);
 
-    void setTracks(const QList<QPair<qint64, QString>>& tracks);
+    void setTracks(const QList<Job>& tracks);
     // The flag belongs to the controller and outlives the worker.
     void setCancelFlag(QAtomicInteger<bool>* flag) { m_cancelFlag = flag; }
 
@@ -31,7 +39,7 @@ class AnalysisWorker : public QObject {
     void finished(int analyzed, int failed);
 
   private:
-    QList<QPair<qint64, QString>> m_tracks;
+    QList<Job> m_tracks;
     QAtomicInteger<bool>* m_cancelFlag = nullptr;
 };
 

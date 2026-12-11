@@ -73,16 +73,16 @@ QVariantMap ExportController::summary(const QVariant& destination) const {
         try {
             const auto library = m_playlists.buildExportLibrary(m_selectedPlaylists, m_allPlaylists,
                     useWavForFlac(), PlaylistController::localPath(m_extensionFile));
-            if (!library.banks.isEmpty() && (!m_writeDeviceLibrary || m_xdjRxProfile))
+            if (!library.banks.isEmpty() && !m_writeDeviceLibrary)
                 result.insert("extensionError", QStringLiteral("Los bancos de hot cues requieren OneLibrary"));
             qint64 bytes = 0;
             int missing = 0;
-            int needsWav = 0;
+            QStringList pendingWav;
             for (const auto& item : library.tracks) {
                 const QFileInfo file(item.track.filePath);
                 if (!file.isFile()) {
                     ++missing;
-                    if (item.track.filePath.isEmpty() || !item.verifiedWavHash.isEmpty()) ++needsWav;
+                    if (!item.originalPath.isEmpty()) pendingWav.append(item.originalPath);
                 } else {
                     bytes += file.size();
                 }
@@ -96,7 +96,8 @@ QVariantMap ExportController::summary(const QVariant& destination) const {
             result.insert("tracks", library.tracks.size());
             result.insert("audioBytes", bytes);
             result.insert("missing", missing);
-            result.insert("needsWav", needsWav);
+            result.insert("needsWav", pendingWav.size());
+            result.insert("pendingWav", pendingWav);
             result.insert("tags", library.tags.size());
             result.insert("banks", library.banks.size());
         } catch (const std::exception& error) {
@@ -143,7 +144,7 @@ void ExportController::exportTo(const QVariant& destination) {
 
     device::ExportOptions options;
     options.destination = target.absoluteFilePath();
-    options.writeDeviceLibrary = m_writeDeviceLibrary && !m_xdjRxProfile;
+    options.writeDeviceLibrary = m_writeDeviceLibrary;
     options.xdjRxProfile = m_xdjRxProfile;
     options.incremental = m_incremental;
 

@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Dialogs
+import QtCore
 
 ApplicationWindow {
     id: window
@@ -93,8 +94,105 @@ ApplicationWindow {
     // The track table hides columns that do not fit in a narrow window.
     readonly property bool showArtist: centralPane.width > 600
     readonly property bool showDetails: centralPane.width > 850
-    readonly property int artistWidth: Math.max(96,
-        Math.min(140, Math.round(centralPane.width * 0.26)))
+    readonly property bool canMoveTracks: tracks.playlistId > 0 && trackSort.currentIndex === 0 && !descending.checked
+    Settings {
+        id: tableSettings
+        category: "TrackTable"
+        property var columnOrder: ["number", "title", "artist", "bpm", "key", "duration", "status"]
+        property var weights: ({number: 32, title: 220, artist: 125, bpm: 54, key: 44, duration: 54, status: 72})
+    }
+    readonly property var visibleColumns: tableSettings.columnOrder.filter(key =>
+        key === "title" || key === "number" || (key === "artist" ? showArtist : showDetails))
+
+    component TrackColumns: Row {
+        id: cells
+        property bool header: false
+        property var values
+        property int analysisStatus: 0
+        property bool missing: false
+        Layout.fillWidth: true
+        Layout.minimumWidth: 120
+        Layout.preferredHeight: 28
+        readonly property real total: window.visibleColumns.reduce((sum, key) => sum + tableSettings.weights[key], 0)
+        Repeater {
+            id: cellItems
+            model: window.visibleColumns
+            delegate: Item {
+                id: cell
+                objectName: cells.header ? "header_" + modelData : ""
+                required property string modelData
+                required property int index
+                width: cells.width * tableSettings.weights[modelData] / cells.total
+                height: cells.height
+                Text {
+                    anchors.fill: parent
+                    anchors.rightMargin: 5
+                    verticalAlignment: Text.AlignVCenter
+                    horizontalAlignment: cell.modelData === "number" ? Text.AlignHCenter : Text.AlignLeft
+                    elide: Text.ElideRight
+                    text: cells.values[cell.modelData]
+                    font.pixelSize: cells.header ? 12 : 13
+                    font.bold: cells.header
+                    color: cells.header ? window.textSecondary
+                        : cell.modelData === "bpm" || (cell.modelData === "title" && cells.missing) ? window.accent
+                        : cell.modelData === "status" && cells.analysisStatus === 2 ? window.success
+                        : cell.modelData === "status" && cells.analysisStatus === 3 ? window.accent
+                        : cell.modelData === "title" ? window.textPrimary : window.textSecondary
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    enabled: cells.header
+                    cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+                    onReleased: mouse => {
+                        const x = mapToItem(cells, mouse.x, 0).x
+                        const order = tableSettings.columnOrder.slice()
+                        for (let i = 0; i < cellItems.count; ++i) {
+                            const target = cellItems.itemAt(i)
+                            if (target === cell || x < target.x || x >= target.x + target.width) continue
+                            const destination = order.indexOf(target.modelData)
+                            order.splice(order.indexOf(cell.modelData), 1)
+                            order.splice(destination, 0, cell.modelData)
+                            tableSettings.columnOrder = order
+                            return
+                        }
+                    }
+                }
+                Rectangle {
+                    visible: cells.header && cell.index + 1 < cellItems.count
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 1
+                    height: 14
+                    color: window.border
+                    MouseArea {
+                        anchors.centerIn: parent
+                        width: 8
+                        height: 26
+                        cursorShape: Qt.SplitHCursor
+                        property real startX
+                        property real leftWeight
+                        property real rightWeight
+                        onPressed: mouse => {
+                            startX = mapToItem(cells, mouse.x, 0).x
+                            leftWeight = tableSettings.weights[cell.modelData]
+                            rightWeight = tableSettings.weights[window.visibleColumns[cell.index + 1]]
+                        }
+                        onPositionChanged: mouse => {
+                            if (!pressed) return
+                            const scale = cells.total / cells.width
+                            const minimum = Math.min(28 * scale, leftWeight, rightWeight)
+                            const delta = Math.max(minimum - leftWeight, Math.min(rightWeight - minimum,
+                                    (mapToItem(cells, mouse.x, 0).x - startX) * scale))
+                            const weights = Object.assign({}, tableSettings.weights)
+                            weights[cell.modelData] = leftWeight + delta
+                            weights[window.visibleColumns[cell.index + 1]] = rightWeight - delta
+                            tableSettings.weights = weights
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     function statusLabel(s) {
         switch (s) {
@@ -126,23 +224,29 @@ ApplicationWindow {
     }
 
     Dialog {
-        id: removeMissingDialog
+        id: removeTracksDialog
         anchors.centerIn: Overlay.overlay
         width: Math.min(420, window.width - 32)
         modal: true
-        title: "Quitar pistas sin archivo"
+        property bool missingOnly: false
+        title: missingOnly ? "Quitar pistas sin archivo" : "Eliminar de la biblioteca"
         standardButtons: Dialog.Ok | Dialog.Cancel
         property var trackIds: []
         onOpened: standardButton(Dialog.Ok).text = "Quitar pistas"
         contentItem: Label {
-            text: "Se quitarán hasta " + removeMissingDialog.trackIds.length
+            text: removeTracksDialog.missingOnly ? "Se quitarán hasta " + removeTracksDialog.trackIds.length
                 + " pistas de la biblioteca y de sus listas, incluidos sus cues y análisis. "
                 + "Los archivos de audio se conservan. Si la música está en un disco desconectado, conéctalo primero."
+                : (removeTracksDialog.trackIds.length === 1
+                    ? "Se eliminará «" + library.trackTitle(removeTracksDialog.trackIds[0]) + "»"
+                    : "Se eliminarán " + removeTracksDialog.trackIds.length + " canciones")
+                    + " de la biblioteca y de todas sus listas, incluidos sus cues y análisis. Los archivos de audio se conservan."
             wrapMode: Text.WordWrap
             color: window.textPrimary
         }
         onAccepted: {
-            const n = library.removeMissing(trackIds)
+            const n = missingOnly ? library.removeMissing(trackIds) : library.removeTracks(trackIds)
+            if (n >= 0 && !missingOnly) tracks.clearSelection()
             window.setStatus(n < 0 ? "No se pudieron quitar las pistas"
                 : n === 0 ? "Las pistas ya están disponibles o se quitaron anteriormente"
                 : ("Pistas quitadas de la biblioteca: " + n), n >= 0)
@@ -160,7 +264,7 @@ ApplicationWindow {
         onOpened: standardButton(Dialog.Ok).text = "Reanalizar todo"
         contentItem: Label {
             text: "Esto volverá a analizar todas las pistas de la biblioteca, "
-                + "incluidas las que ya tienen análisis. Se sobrescribirán el BPM, "
+                + "incluidas las que ya tienen análisis. Se recalculará el BPM desde el audio, ignorando la etiqueta. Se actualizarán "
                 + "la tonalidad, el beat grid y la waveform. Puede tardar varios minutos "
                 + "si hay mucha música."
             wrapMode: Text.WordWrap
@@ -286,15 +390,21 @@ ApplicationWindow {
             } else exporter.exportTo(window.pendingExportPath)
             window.analyzeBeforeExport = false
         }
-        Label {
-            width: parent.width
+        ColumnLayout {
+            ScrollView {
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(window.height * 0.55, previewLabel.implicitHeight)
+                contentWidth: availableWidth
+                Label {
+                    id: previewLabel
+                    width: exportConfirm.availableWidth - 16
             wrapMode: Text.Wrap
             text: "Destino: " + (window.exportPreview.destination || "")
                 + "\n" + (window.exportPreview.playlists || 0) + " listas · " + (window.exportPreview.tracks || 0) + " pistas únicas"
                 + "\nAudio: " + ((window.exportPreview.audioBytes || 0) / 1048576).toFixed(1) + " MiB (más bases, análisis y temporales)"
                 + "\nEspacio disponible: " + (window.exportPreview.availableBytes >= 0 ? (window.exportPreview.availableBytes / 1048576).toFixed(1) + " MiB" : "desconocido")
                 + ((window.exportPreview.needsWav || 0) > 0
-                    ? "\nFLAC sin WAV verificado disponible: " + window.exportPreview.needsWav
+                    ? "\nPistas pendientes de conversión: " + window.exportPreview.pendingWav.join("\n")
                     : "\nArchivos ausentes que se omitirán: " + (window.exportPreview.missing || 0))
                 + (window.exportPreview.extensionError ? "\n" + window.exportPreview.extensionError : "")
                 + ((window.exportPreview.tags || 0) + (window.exportPreview.banks || 0) > 0
@@ -303,6 +413,18 @@ ApplicationWindow {
                 + "\nLa biblioteca del destino se reemplaza por esta selección. No se fusiona con otras listas del USB."
                 + (window.exportPreview.availableBytes >= 0 && window.exportPreview.audioBytes > window.exportPreview.availableBytes
                     ? "\nEl audio supera el espacio libre; revisa el destino (una exportación incremental puede reutilizar archivos)." : "")
+        }
+            }
+            OdeButton {
+                visible: (window.exportPreview.needsWav || 0) > 0
+                text: "Convertir pistas pendientes…"
+                enabled: !converter.running
+                onClicked: {
+                    converter.addPaths(window.exportPreview.pendingWav)
+                    exportConfirm.close()
+                    converterWindow.show()
+                }
+            }
         }
     }
 
@@ -536,15 +658,14 @@ ApplicationWindow {
 
             OdeCheckBox {
                 Layout.fillWidth: true
-                text: "Perfil XDJ-RX original"
+                text: "Audio compatible con XDJ-RX original"
                 checked: exporter.xdjRxProfile
                 onToggled: exporter.xdjRxProfile = checked
             }
             OdeCheckBox {
                 Layout.fillWidth: true
                 text: "OneLibrary (exportLibrary.db)"
-                enabled: !exporter.xdjRxProfile
-                checked: !exporter.xdjRxProfile && exporter.writeDeviceLibrary
+                checked: exporter.writeDeviceLibrary
                 onToggled: exporter.writeDeviceLibrary = checked
             }
             OdeCheckBox {
@@ -795,16 +916,16 @@ ApplicationWindow {
         }
     }
 
-    RowLayout {
+    SplitView {
         anchors.fill: parent
-        spacing: 0
-
-        // ---- Sidebar -------------------------------------------------------
+        handle: Rectangle {
+            implicitWidth: 6
+            color: SplitHandle.hovered || SplitHandle.pressed ? window.accent : window.border
+        }
         Rectangle {
-            // The window manager may force a small size (Wayland tiling), so
-            // the side panels shrink instead of squeezing the track table.
-            Layout.preferredWidth: Math.max(172, Math.min(216, window.width * 0.20))
-            Layout.fillHeight: true
+            SplitView.minimumWidth: 160
+            SplitView.preferredWidth: 180
+            SplitView.maximumWidth: 320
             color: panel
 
             ColumnLayout {
@@ -860,6 +981,24 @@ ApplicationWindow {
                     enabled: !library.importing && !analysis.running && !exporter.running
                              && library.trackCount > 0 && analysis.ffmpegAvailable
                     onClicked: reanalyzeConfirmDialog.open()
+                }
+                // The tag and the estimate are stored side by side; these two
+                // choose which one builds the grid for the current selection.
+                OdeButton {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 34
+                    text: "BPM de la etiqueta (selección)"
+                    enabled: !library.importing && !analysis.running && !exporter.running
+                             && analysis.ffmpegAvailable
+                    onClicked: analysis.chooseBpm(exporter.selectedTrackIds(), 1)
+                }
+                OdeButton {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 34
+                    text: "Recalcular BPM desde el audio (selección)"
+                    enabled: !library.importing && !analysis.running && !exporter.running
+                             && analysis.ffmpegAvailable
+                    onClicked: analysis.chooseBpm(exporter.selectedTrackIds(), 2)
                 }
                 Rectangle {
                     Layout.fillWidth: true
@@ -927,8 +1066,9 @@ ApplicationWindow {
                             onClicked: {
                                 const ids = library.missingTrackIds()
                                 if (ids.length > 0) {
-                                    removeMissingDialog.trackIds = ids
-                                    removeMissingDialog.open()
+                                    removeTracksDialog.missingOnly = true
+                                    removeTracksDialog.trackIds = ids
+                                    removeTracksDialog.open()
                                 }
                             }
                         }
@@ -956,7 +1096,7 @@ ApplicationWindow {
                 OdeButton {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 34
-                    text: "Convertir FLAC → WAV"
+                    text: "Convertir FLAC / OGG → WAV"
                     onClicked: converterWindow.show()
                 }
 
@@ -1013,8 +1153,8 @@ ApplicationWindow {
         // ---- Central content ----------------------------------------------
         Rectangle {
             id: centralPane
-            Layout.fillWidth: true
-            Layout.fillHeight: true
+            SplitView.fillWidth: true
+            SplitView.minimumWidth: 440
             color: bg
 
             DropArea {
@@ -1128,6 +1268,15 @@ ApplicationWindow {
                             if (playlists.editTracks(window.selectedPlaylistId, tracks.selectedIds, tracks.playlistId > 0)) tracks.clearSelection()
                         }
                     }
+                    OdeButton {
+                        text: "Eliminar…"
+                        enabled: tracks.selectedIds.length > 0 && !library.importing
+                        onClicked: {
+                            removeTracksDialog.missingOnly = false
+                            removeTracksDialog.trackIds = tracks.selectedIds.slice()
+                            removeTracksDialog.open()
+                        }
+                    }
                     Label { text: tracks.selectedIds.length + " selec."; color: textSecondary }
                 }
                 RowLayout {
@@ -1157,16 +1306,16 @@ ApplicationWindow {
                 }
                 RowLayout {
                     spacing: 0
-                    Item { Layout.preferredWidth: 96 }
-                    Text { text: "#"; color: textSecondary; font.pixelSize: 12; font.bold: true; Layout.preferredWidth: 36 }
-                    Text { text: "Título"; color: textSecondary; font.pixelSize: 12; font.bold: true; Layout.fillWidth: true; Layout.minimumWidth: 110 }
-                    Text { text: "Artista"; color: textSecondary; font.pixelSize: 12; font.bold: true; Layout.preferredWidth: window.artistWidth; visible: window.showArtist }
-                    Text { text: "BPM"; color: textSecondary; font.pixelSize: 12; font.bold: true; Layout.preferredWidth: 58; visible: window.showDetails }
-                    Text { text: "Tono"; color: textSecondary; font.pixelSize: 12; font.bold: true; Layout.preferredWidth: 48; visible: window.showDetails }
-                    Text { text: "Dur."; color: textSecondary; font.pixelSize: 12; font.bold: true; Layout.preferredWidth: 56; visible: window.showDetails }
-                    Text { text: "Estado"; color: textSecondary; font.pixelSize: 12; font.bold: true; Layout.preferredWidth: 72; visible: window.showDetails }
-                    Text { text: "+"; color: textSecondary; font.pixelSize: 12; font.bold: true; Layout.preferredWidth: 40; horizontalAlignment: Text.AlignHCenter }
-                    Text { text: "Cues"; color: textSecondary; font.pixelSize: 12; font.bold: true; Layout.preferredWidth: 48; horizontalAlignment: Text.AlignHCenter }
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 6
+                    Layout.rightMargin: 4
+                    Item { Layout.preferredWidth: window.canMoveTracks ? 104 : 80 }
+                    TrackColumns {
+                        header: true
+                        values: ({number: "#", title: "Título", artist: "Artista", bpm: "BPM", key: "Tono", duration: "Dur.", status: "Estado"})
+                    }
+                    Text { text: "+"; color: textSecondary; Layout.preferredWidth: 36; horizontalAlignment: Text.AlignHCenter }
+                    Text { text: "Cues"; color: textSecondary; Layout.preferredWidth: 44; horizontalAlignment: Text.AlignHCenter }
                 }
 
                 Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: border }
@@ -1193,6 +1342,14 @@ ApplicationWindow {
                         height: 44
                         color: index % 2 === 0 ? panel : bg
                         radius: 4
+                        // The tag and the estimate are stored apart: show both so
+                        // the effective value in the row is explainable.
+                        HoverHandler { id: rowHover }
+                        ToolTip.visible: rowHover.hovered && (model.bpmTagged > 0 || model.bpmDetected > 0)
+                        ToolTip.text: "BPM etiqueta: "
+                                      + (model.bpmTagged > 0 ? model.bpmTagged.toFixed(2) : "—")
+                                      + "   BPM audio: "
+                                      + (model.bpmDetected > 0 ? model.bpmDetected.toFixed(2) : "—")
                         DropArea {
                             anchors.fill: parent
                             keys: ["track-order"]
@@ -1206,12 +1363,10 @@ ApplicationWindow {
                             anchors.leftMargin: 6
                             anchors.rightMargin: 4
                             spacing: 0
-                            // Espacio igual al header para que columnas se alineen (DragHandle+CheckBox+indicador).
-                            Item { Layout.preferredWidth: 96 }
                             DragHandle {
                                 kind: "track-order"
                                 itemId: model.trackId
-                                allowed: tracks.playlistId > 0 && trackSort.currentIndex === 0 && !descending.checked
+                                visible: window.canMoveTracks
                                 Layout.preferredWidth: 24
                             }
                             OdeCheckBox {
@@ -1219,44 +1374,20 @@ ApplicationWindow {
                                 checked: tracks.selectedIds.indexOf(model.trackId) >= 0
                                 onToggled: tracks.toggleSelection(model.trackId)
                             }
-                            // Indicador de archivo faltante (pista sin audio en disco).
-                            Rectangle {
-                                Layout.preferredWidth: 16
-                                Layout.preferredHeight: 16
-                                radius: 8
-                                color: model.MissingRole === true ? window.accent : "transparent"
-                                border.color: window.accent
-                                visible: model.MissingRole === true
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: "!"
-                                    color: window.bg
-                                    font.pixelSize: 10
-                                    font.bold: true
-                                }
-                            }
                             OdeButton {
                                 Layout.preferredWidth: 40
+                                Layout.rightMargin: 8
                                 text: "▶"
                                 enabled: preview.available
                                 onClicked: preview.play(model.filePath, 0, model.title)
                             }
-                            Text { text: index + 1; color: textSecondary; font.pixelSize: 13; Layout.preferredWidth: 36 }
-                            Text { text: model.title || "(sin título)"; color: model.MissingRole === true ? window.textDisabled : textPrimary; font.pixelSize: 14; Layout.fillWidth: true; Layout.minimumWidth: 140; elide: Text.ElideRight
-                                ToolTip.text: model.title || "(sin título)"
-                            }
-                            Text { text: model.artist || "—"; color: textSecondary; font.pixelSize: 13; Layout.preferredWidth: window.artistWidth; elide: Text.ElideRight; visible: window.showArtist }
-                            Text { text: model.bpm > 0 ? model.bpm.toFixed(1) : "—"; color: accent; font.pixelSize: 13; Layout.preferredWidth: 58; visible: window.showDetails }
-                            Text { text: model.key || "—"; color: textPrimary; font.pixelSize: 13; Layout.preferredWidth: 48; visible: window.showDetails }
-                            Text { text: window.formatDuration(model.duration); color: textSecondary; font.pixelSize: 13; Layout.preferredWidth: 56; visible: window.showDetails }
-                            Text {
-                                text: window.statusLabel(model.analysisStatus)
-                                color: model.analysisStatus === 2 ? success
-                                     : model.analysisStatus === 3 ? accent
-                                     : textSecondary
-                                font.pixelSize: 12
-                                Layout.preferredWidth: 72
-                                visible: window.showDetails
+                            TrackColumns {
+                                missing: model.missing
+                                analysisStatus: model.analysisStatus
+                                values: ({number: index + 1, title: (missing ? "⚠ " : "") + (model.title || "(sin título)"),
+                                    artist: model.artist || "—", bpm: model.bpm > 0 ? model.bpm.toFixed(1) : "—",
+                                    key: model.key || "—", duration: window.formatDuration(model.duration),
+                                    status: window.statusLabel(model.analysisStatus)})
                             }
                             OdeButton {
                                 Layout.preferredWidth: 36
@@ -1294,8 +1425,9 @@ ApplicationWindow {
         }
 
         Rectangle {
-            Layout.preferredWidth: 290
-            Layout.fillHeight: true
+            SplitView.preferredWidth: 272
+            SplitView.minimumWidth: 244
+            SplitView.maximumWidth: 440
             color: panel
             ColumnLayout {
                 anchors.fill: parent
@@ -1348,7 +1480,9 @@ ApplicationWindow {
                         }
                     }
                 }
-                RowLayout {
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: 5
                     enabled: window.selectedPlaylistId > 0
                     OdeButton { text: "Nombre"; onClicked: { renameField.text = window.selectedPlaylistName; renameDialog.open() } }
                     OdeButton { text: "Mover"; onClicked: moveDialog.open() }
@@ -1359,7 +1493,7 @@ ApplicationWindow {
                         exporter.selectedPlaylists = window.exportIds
                         devicePopup.open()
                     } }
-                    OdeButton { text: "Eliminar"; onClicked: deleteDialog.open() }
+                    OdeButton { objectName: "deletePlaylist"; text: "Eliminar"; onClicked: deleteDialog.open() }
                 }
                 Label { text: "Crear dentro de"; color: textSecondary }
                 ComboBox {
@@ -1409,11 +1543,16 @@ ApplicationWindow {
     }
     Dialog {
         id: deleteDialog
+        objectName: "deletePlaylistDialog"
         anchors.centerIn: Overlay.overlay
         title: "Eliminar «" + window.selectedPlaylistName + "»"
         modal: true
         standardButtons: Dialog.Ok | Dialog.Cancel
-        Label { text: "Se elimina la lista o carpeta y sus listas descendientes. Los archivos de audio se conservan." }
+        Label {
+            text: window.selectedIsFolder ? "Se eliminarán la carpeta y sus listas. Tu música seguirá en la biblioteca."
+                                          : "Las pistas seguirán disponibles en tu biblioteca."
+        }
+        onOpened: standardButton(Dialog.Ok).text = "Eliminar"
         onAccepted: {
             if (playlists.removePlaylist(window.selectedPlaylistId)) {
                 window.selectedPlaylistId = 0

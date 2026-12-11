@@ -8,7 +8,7 @@ namespace opendeck {
 namespace library {
 
 namespace {
-constexpr int kSchemaVersion = 4;
+constexpr int kSchemaVersion = 5;
 
 // Runs a list of statements one by one: the SQLite driver does not reliably
 // execute several statements in a single exec().
@@ -254,6 +254,19 @@ bool DatabaseManager::applyMigration(int version) {
                                WHERE track_id=tracks.id AND channel=0 AND length(peaks)>0)
             )
         )SQL")});
+
+    case 5:
+        // Tagged and detected BPM are stored side by side; `bpm` stays the
+        // effective value so the exporter and every other reader keep working.
+        // No backfill: a v4 database does not know where its single value came
+        // from, so claiming either provenance would fabricate data. `effectiveBpm`
+        // keeps using the stored value until analysis restores both sides.
+        return ensureColumn(m_db, QStringLiteral("tracks"), QStringLiteral("bpm_tagged"),
+                       QStringLiteral("REAL NOT NULL DEFAULT 0"))
+                && ensureColumn(m_db, QStringLiteral("tracks"), QStringLiteral("bpm_detected"),
+                        QStringLiteral("REAL NOT NULL DEFAULT 0"))
+                && ensureColumn(m_db, QStringLiteral("tracks"), QStringLiteral("bpm_source"),
+                        QStringLiteral("INTEGER NOT NULL DEFAULT 0"));
 
     default:
         return false;

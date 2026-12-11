@@ -3,7 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Dialogs
 
-// Separate ApplicationWindow (NOT a Popup) for lossless FLAC -> WAV
+// Separate ApplicationWindow (NOT a Popup) for FLAC -> WAV
 // conversion. It is instantiated from Main.qml as:
 //     ConverterWindow { id: converterWindow }
 // and opened explicitly with .show(), so it stays hidden (visible: false) and
@@ -15,7 +15,7 @@ ApplicationWindow {
     height: 540
     minimumWidth: 620
     minimumHeight: 420
-    title: "Convertir FLAC → WAV"
+    title: "Convertir FLAC / OGG → WAV"
     color: "#101114"
     visible: false
     palette.window: "#191B20"
@@ -59,9 +59,9 @@ ApplicationWindow {
 
     FileDialog {
         id: flacDialog
-        title: "Selecciona archivos FLAC"
+        title: "Selecciona archivos FLAC u OGG"
         fileMode: FileDialog.OpenFiles
-        nameFilters: ["Archivos FLAC (*.flac)"]
+        nameFilters: ["Audio (*.flac *.ogg)"]
         onAccepted: converter.addFiles(selectedFiles)
     }
 
@@ -106,14 +106,14 @@ ApplicationWindow {
             Layout.fillWidth: true
             spacing: 4
             Text {
-                text: "CONVERTIDOR FLAC → WAV"
+                text: "CONVERTIDOR FLAC / OGG → WAV"
                 color: converterWindow.textPrimary
                 font.pixelSize: 16
                 font.bold: true
             }
             Text {
                 Layout.fillWidth: true
-                text: "PCM sin pérdida · conserva sample rate, canales, profundidad de bits y todos los tags (incluida la carátula) · verifica el PCM resultante"
+                text: "WAV para cabina · PCM entero de 16 bits, 44,1 kHz, estéreo · verifica el audio y copia las etiquetas y la carátula"
                 color: converterWindow.textSecondary
                 font.pixelSize: 11
                 wrapMode: Text.WordWrap
@@ -124,7 +124,7 @@ ApplicationWindow {
         RowLayout {
             Layout.fillWidth: true
             spacing: 8
-            OdeButton { text: "Añadir FLAC…"; enabled: !converter.running; onClicked: flacDialog.open() }
+            OdeButton { text: "Añadir audio…"; enabled: !converter.running; onClicked: flacDialog.open() }
             OdeButton { text: "Añadir carpeta…"; enabled: !converter.running; onClicked: folderDialog.open() }
             OdeButton { text: "Carpeta de destino…"; enabled: !converter.running; onClicked: outputDialog.open() }
             Item { Layout.fillWidth: true }
@@ -263,7 +263,7 @@ ApplicationWindow {
                                 horizontalAlignment: Text.AlignRight
                             }
                             Text {
-                                text: model.lossless ? "PCM verificado" : ""
+                                text: model.status === 2 ? "PCM verificado" : ""
                                 color: converterWindow.success
                                 font.pixelSize: 10
                                 horizontalAlignment: Text.AlignRight
@@ -300,7 +300,7 @@ ApplicationWindow {
                 }
                 Text {
                     width: parent.width
-                    text: "Arrastra archivos .flac aquí o pulsa «Añadir FLAC…»"
+                    text: "Arrastra archivos FLAC u OGG aquí o pulsa «Añadir audio…»"
                     color: converterWindow.textSecondary
                     font.pixelSize: 13
                     horizontalAlignment: Text.AlignHCenter

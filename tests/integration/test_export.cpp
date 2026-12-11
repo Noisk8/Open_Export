@@ -2,6 +2,8 @@
 #include <QDir>
 #include <QFile>
 #include <QProcess>
+#include <QSignalSpy>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 
 #include <cmath>
@@ -17,6 +19,8 @@
 #include "library/DatabaseManager.h"
 #include "library/PlaylistRepository.h"
 #include "library/TrackRepository.h"
+#include "ui/ConversionController.h"
+#include "ui/PlaylistController.h"
 
 using namespace opendeck;
 
@@ -57,6 +61,109 @@ class TestExport : public QObject {
     Q_OBJECT
 
   private slots:
+    void identifiesM4aCodec_data() {
+        QTest::addColumn<QString>("codec");
+        QTest::addColumn<int>("expected");
+        QTest::newRow("AAC") << QStringLiteral("aac") << 4;
+        QTest::newRow("Apple Lossless") << QStringLiteral("alac") << 6;
+    }
+
+    void identifiesM4aCodec() {
+        QFETCH(QString, codec);
+        QFETCH(int, expected);
+        QTemporaryDir dir;
+        const QString path = dir.filePath("track.m4a");
+        QCOMPARE(QProcess::execute("ffmpeg", {"-v", "error", "-f", "lavfi", "-i",
+                "sine=duration=1", "-c:a", codec, path}), 0);
+        QCOMPARE(device::ExportManager::fileTypeFor(path), expected);
+    }
+
+    // An OGG is importable and analysable, but the device cannot play it. The
+    // preview must name it as pending conversion, and a set containing one must
+    // export only after it has been converted to the cabin WAV.
+    void reportsAndConvertsOggBeforeExporting() {
+        const QString ffmpeg = QStandardPaths::findExecutable(QStringLiteral("ffmpeg"));
+        if (ffmpeg.isEmpty()) QSKIP("ffmpeg unavailable; skipping the export integration test");
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString oggPath = dir.filePath(QStringLiteral("loop.ogg"));
+        QCOMPARE(QProcess::execute(ffmpeg, {QStringLiteral("-v"), QStringLiteral("error"),
+                QStringLiteral("-f"), QStringLiteral("lavfi"), QStringLiteral("-i"),
+                QStringLiteral("sine=frequency=440:duration=2"), QStringLiteral("-c:a"),
+                QStringLiteral("libvorbis"), oggPath}), 0);
+        QVERIFY2(QFile::exists(oggPath), "ffmpeg did not produce the OGG");
+
+        const QString dbPath = dir.filePath(QStringLiteral("library.db"));
+        library::DatabaseManager db(dbPath);
+        QString error;
+        QVERIFY2(db.open(&error), qPrintable(error));
+        library::TrackRepository tracks(db);
+        core::Track track = library::AudioImportService::readMetadata(oggPath);
+        QVERIFY(!track.fileHash.isEmpty());
+        const qint64 trackId = tracks.insertTrack(track);
+        QVERIFY(trackId > 0);
+        library::PlaylistRepository playlists(db);
+        core::Playlist playlist;
+        playlist.name = QStringLiteral("Late Set");
+        playlist.trackIds = {trackId};
+        QVERIFY(playlists.savePlaylist(playlist) > 0);
+
+        // The preview names the track instead of letting it abort the set later.
+        ui::PlaylistController controller(db);
+        const QVariantMap pending = controller.exportSummary({}, true, false);
+        QCOMPARE(pending.value(QStringLiteral("needsWav")).toInt(), 1);
+        QCOMPARE(pending.value(QStringLiteral("pendingWav")).toStringList(), QStringList{oggPath});
+
+        // Unconverted, the export refuses before publishing anything, so no
+        // device row is ever written with the unsupported type 0.
+        const QString target = dir.filePath(QStringLiteral("media"));
+        QVERIFY(QDir().mkpath(target));
+        device::ExportManager manager(db);
+        device::ExportOptions options;
+        options.destination = target;
+        error.clear();
+        manager.write(manager.buildLibrary(playlists.allPlaylistsWithEntries()), options, &error);
+        QVERIFY2(error.contains(QStringLiteral("Falta convertir a WAV")), qPrintable(error));
+        QVERIFY(!QFile::exists(target + QStringLiteral("/PIONEER/rekordbox/export.pdb")));
+
+        // Converting exactly what the preview listed makes the set exportable.
+        ui::ConversionController converter;
+        converter.setOutputDirectory(dir.path());
+        converter.addPaths(pending.value(QStringLiteral("pendingWav")).toStringList());
+        QSignalSpy verified(&converter, &ui::ConversionController::wavVerified);
+        QSignalSpy finished(&converter, &ui::ConversionController::finished);
+        converter.start();
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() > 0, 120000);
+        QCOMPARE(finished.first().at(0).toInt(), 1);
+        QCOMPARE(finished.first().at(1).toInt(), 0);
+        QCOMPARE(verified.count(), 1);
+        const QList<QVariant> registration = verified.first();
+        QVERIFY(tracks.registerVerifiedWav(registration.at(0).toString(),
+                registration.at(1).toString(), registration.at(2).toString()));
+        QCOMPARE(controller.exportSummary({}, true, false).value(QStringLiteral("needsWav")).toInt(), 0);
+
+        const device::ExportLibrary library = manager.buildLibrary(playlists.allPlaylistsWithEntries());
+        QCOMPARE(library.tracks.size(), 1);
+        QCOMPARE(library.tracks.first().fileType, 11); // WAV
+        QVERIFY(library.tracks.first().devicePath.endsWith(QStringLiteral(".wav")));
+        error.clear();
+        const device::ExportReport report = manager.write(library, options, &error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QCOMPARE(report.trackCount, 1);
+        QVERIFY(QFile::exists(target + library.tracks.first().devicePath));
+
+        // The device database describes the published file, not the OGG.
+        QFile database(target + QStringLiteral("/PIONEER/rekordbox/export.pdb"));
+        QVERIFY(database.open(QIODevice::ReadOnly));
+        const QByteArray data = database.readAll();
+        database.close();
+        const device::DeviceSqlReader reader(data);
+        QVERIFY(reader.isValid());
+        const QByteArray row = reader.rows(0).first();
+        QCOMPARE(static_cast<quint8>(row.at(0x5a))
+                | static_cast<int>(static_cast<quint8>(row.at(0x5b))) << 8, 11);
+    }
+
     void exportsAPlaylistThatAPlayerCanRead() {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());

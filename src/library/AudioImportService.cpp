@@ -67,13 +67,16 @@ core::Track AudioImportService::readMetadata(const QString& filePath, const QAto
     if (t.trackNumber == 0) t.trackNumber = property("TRACKNUMBER").section('/', 0, 0).toInt();
     // BPM del propio archivo (TBPM en ID3v2, BPM/TEMPO en comentarios Vorbis y
     // otros formatos). Cuando falta, el análisis lo estima desde el audio.
-    t.bpm = property("TBPM").toDouble();
-    if (t.bpm <= 0.0) {
-        t.bpm = property("BPM").toDouble();
+    t.bpmTagged = property("TBPM").toDouble();
+    if (t.bpmTagged <= 0.0) {
+        t.bpmTagged = property("BPM").toDouble();
     }
-    if (t.bpm <= 0.0) {
-        t.bpm = property("TEMPO").toDouble();
+    if (t.bpmTagged <= 0.0) {
+        t.bpmTagged = property("TEMPO").toDouble();
     }
+    // The effective value starts as the tag; analysis later adds the estimate
+    // and `effectiveBpm` picks whichever source the user chose.
+    t.bpm = core::effectiveBpm(t);
 
     if (TagLib::AudioProperties* ap = file.audioProperties()) {
         t.duration = ap->lengthInMilliseconds() / 1000.0;
@@ -146,6 +149,11 @@ QString AudioImportService::fileHash(const QString& filePath, const QAtomicInteg
         }
     }
     return QString::fromLatin1(hash.result().toHex());
+}
+
+bool AudioImportService::needsVerifiedWav(const QString& path, bool convertFlac) {
+    return path.endsWith(".ogg", Qt::CaseInsensitive)
+            || (convertFlac && path.endsWith(".flac", Qt::CaseInsensitive));
 }
 
 bool AudioImportService::isSupportedExtension(const QString& filePath) {

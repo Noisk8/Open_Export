@@ -9,7 +9,11 @@
 #include "export/ExportManager.h"
 #include "export/ExportExtensions.h"
 #include "export/onelibrary/SqlCipherWriter.h"
+#include "export/devicesql/DeviceSqlDatabase.h"
+#include "export/devicesql/DeviceSqlReader.h"
 #include "export/ExportManifest.h"
+#include <QSqlDatabase>
+#include <QSqlQuery>
 #include "export/ExportPublication.h"
 #include "export/ExportValidator.h"
 #include "library/DatabaseManager.h"
@@ -244,6 +248,83 @@ class TestIncremental : public QObject {
         QStringList issues;
         QVERIFY2(device::ExportValidator::validateExport(f->target, &issues),
                 qPrintable(issues.join(QStringLiteral("; "))));
+    }
+
+    // The audit case: a file the app never wrote sits exactly where the export
+    // wants to publish. It must survive untouched, and the track must go out
+    // under another name that both libraries record.
+    void neverReplacesForeignAudioAtTheDestinationPath() {
+        auto f = makeFixture();
+        QVERIFY(f != nullptr);
+        QString error;
+
+        const device::ExportTrack planned = build(*f->db).tracks.first();
+        const QString path = f->target + planned.devicePath;
+        QVERIFY(QDir().mkpath(QFileInfo(path).absolutePath()));
+        QFile foreign(path);
+        QVERIFY(foreign.open(QIODevice::WriteOnly));
+        QCOMPARE(foreign.write("not ours"), QByteArray("not ours").size());
+        foreign.close();
+
+        const device::ExportReport report = exportTo(*f->db, f->target, false, &error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QCOMPARE(report.trackCount, 3);
+
+        QFile kept(path);
+        QVERIFY(kept.open(QIODevice::ReadOnly));
+        QCOMPARE(kept.readAll(), QByteArray("not ours"));
+
+        const QFileInfo base(planned.devicePath);
+        const QString alternate = QStringLiteral("%1/%2 (2).%3")
+                .arg(base.path(), base.completeBaseName(), base.suffix());
+        QVERIFY2(QFileInfo::exists(f->target + alternate), qPrintable(alternate));
+
+        // Both libraries point at the published name, and the manifest claims it.
+        const device::ExportManifest manifest =
+                device::ExportManifest::load(f->target, nullptr);
+        QVERIFY(manifest.ownedAudio.contains(alternate));
+        QVERIFY(!manifest.ownedAudio.contains(planned.devicePath));
+        QCOMPARE(QFileInfo(f->target + alternate).size(),
+                QFileInfo(planned.track.filePath).size());
+
+        QStringList issues;
+        QVERIFY2(device::ExportValidator::validateExport(f->target, &issues),
+                qPrintable(issues.join(QStringLiteral("; "))));
+
+        // Both libraries must point at the name the app actually published.
+        QFile pdb(f->target + QStringLiteral("/PIONEER/rekordbox/export.pdb"));
+        QVERIFY(pdb.open(QIODevice::ReadOnly));
+        const QByteArray database = pdb.readAll();
+        pdb.close();
+        const device::DeviceSqlReader reader(database);
+        QVERIFY(reader.isValid());
+        QStringList devicePaths;
+        for (const QByteArray& row : reader.rows(device::table::kTracks))
+            devicePaths.append(device::DeviceSqlReader::readSlotString(row, 0x5e + 2 * 20));
+        QVERIFY2(devicePaths.contains(alternate), qPrintable(devicePaths.join(QStringLiteral(", "))));
+        QVERIFY(!devicePaths.contains(planned.devicePath));
+
+        QTemporaryDir plainDir;
+        QVERIFY(plainDir.isValid());
+        const QString plain = plainDir.filePath(QStringLiteral("library.db"));
+        QString decryptError;
+        QVERIFY2(device::onelibrary::SqlCipherWriter::decryptFile(
+                         f->target + QStringLiteral("/PIONEER/rekordbox/exportLibrary.db"),
+                         plain, &decryptError),
+                qPrintable(decryptError));
+        const QString connection = QStringLiteral("foreign-path-check");
+        {
+            QSqlDatabase library = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), connection);
+            library.setDatabaseName(plain);
+            QVERIFY(library.open());
+            QSqlQuery query(library);
+            QVERIFY(query.exec(QStringLiteral("SELECT path FROM content")));
+            QStringList libraryPaths;
+            while (query.next()) libraryPaths.append(query.value(0).toString());
+            QVERIFY2(libraryPaths.contains(alternate),
+                    qPrintable(libraryPaths.join(QStringLiteral(", "))));
+        }
+        QSqlDatabase::removeDatabase(connection);
     }
 
     void aChangedTrackIsReexported() {

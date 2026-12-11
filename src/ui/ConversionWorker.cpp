@@ -11,6 +11,8 @@
 
 #include <taglib/attachedpictureframe.h>
 #include <taglib/flacfile.h>
+#include <taglib/fileref.h>
+#include <taglib/vorbisfile.h>
 #include <taglib/flacpicture.h>
 #include <taglib/flacproperties.h>
 #include <taglib/id3v2tag.h>
@@ -26,16 +28,12 @@ QString ffmpegExecutable() {
     return QStandardPaths::findExecutable(QStringLiteral("ffmpeg"));
 }
 
+const QStringList djPcmOptions = {"-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le"};
+
 QByteArray decodedPcm(const QString& ffmpeg, const QString& path, QString* error, const QAtomicInteger<bool>* cancel) {
     QProcess process;
-    process.start(ffmpeg,
-            {QStringLiteral("-v"), QStringLiteral("error"),
-                    QStringLiteral("-nostdin"),
-                    QStringLiteral("-i"), path,
-                    QStringLiteral("-map"), QStringLiteral("0:a:0"),
-                    QStringLiteral("-f"), QStringLiteral("f64le"),
-                    QStringLiteral("-c:a"), QStringLiteral("pcm_f64le"),
-                    QStringLiteral("-")});
+    process.start(ffmpeg, QStringList{"-v", "error", "-nostdin", "-i", path, "-map", "0:a:0"}
+            + djPcmOptions + QStringList{"-f", "s16le", "-"});
     QCryptographicHash hash(QCryptographicHash::Sha256);
     qint64 bytes = 0;
     if (!waitForProcess(process, 180000, cancel, error, [&](const QByteArray& chunk) {
@@ -43,16 +41,6 @@ QByteArray decodedPcm(const QString& ffmpeg, const QString& path, QString* error
         bytes += chunk.size();
     }) || bytes == 0) return {};
     return hash.result();
-}
-
-QString codecFor(int bitDepth) {
-    if (bitDepth > 24) return QStringLiteral("pcm_s32le");
-    if (bitDepth > 16) return QStringLiteral("pcm_s24le");
-    return QStringLiteral("pcm_s16le");
-}
-
-QString toQString(const TagLib::String& value) {
-    return QString::fromUtf8(value.toCString(true));
 }
 
 } // namespace
@@ -93,24 +81,27 @@ ConversionOutcome ConversionWorker::convert(const ConversionJob& job, int row) c
 
     outcome.sourceHash = library::AudioImportService::fileHash(job.source, m_cancelFlag);
     if (outcome.sourceHash.isEmpty()) {
-        outcome.message = QStringLiteral("No se pudo verificar el FLAC de origen");
+        outcome.message = QStringLiteral("No se pudo verificar el archivo de origen");
         return outcome;
     }
     const QByteArray sourcePath = job.source.toLocal8Bit();
-    TagLib::FLAC::File flac(sourcePath.constData());
-    if (!flac.isValid() || flac.audioProperties() == nullptr) {
-        outcome.message = QStringLiteral("No se pudo leer el FLAC con TagLib");
+    TagLib::FileRef source(sourcePath.constData());
+    if (source.isNull() || !source.file()->isValid() || !source.audioProperties()) {
+        outcome.message = QStringLiteral("No se pudo leer el audio de origen");
         return outcome;
     }
-
-    const int sampleRate = flac.audioProperties()->sampleRate();
-    const int channels = flac.audioProperties()->channels();
-    const int bitDepth = flac.audioProperties()->bitsPerSample();
-    const TagLib::PropertyMap properties = flac.properties();
-    const auto pictures = flac.pictureList();
-    outcome.sampleRate = sampleRate;
-    outcome.channels = channels;
-    outcome.bitDepth = bitDepth > 0 ? bitDepth : 16;
+    const int sampleRate = source.audioProperties()->sampleRate();
+    const int channels = source.audioProperties()->channels();
+    auto* flac = dynamic_cast<TagLib::FLAC::File*>(source.file());
+    auto* vorbis = dynamic_cast<TagLib::Vorbis::File*>(source.file());
+    const int bitDepth = flac ? flac->audioProperties()->bitsPerSample() : 0;
+    const auto properties = source.file()->properties();
+    TagLib::List<TagLib::FLAC::Picture*> pictures;
+    if (flac) pictures = flac->pictureList();
+    else if (vorbis && vorbis->tag()) pictures = vorbis->tag()->pictureList();
+    outcome.sampleRate = 44100;
+    outcome.channels = 2;
+    outcome.bitDepth = 16;
 
     // Only our own temporary file is ever passed to ffmpeg with overwrite enabled.
     QTemporaryFile temporary(QFileInfo(job.target).absolutePath() + "/.ode-XXXXXX.wav");
@@ -124,17 +115,9 @@ ConversionOutcome ConversionWorker::convert(const ConversionJob& job, int row) c
     // 1) Decode and re-encode as PCM. -map_metadata 0 copies what ffmpeg can;
     //    TagLib restores the full tag set below.
     QProcess conversion;
-    conversion.start(ffmpeg,
-            {QStringLiteral("-v"), QStringLiteral("error"),
-                    QStringLiteral("-nostdin"),
-                    QStringLiteral("-y"),
-                    QStringLiteral("-i"), job.source,
-                    QStringLiteral("-map"), QStringLiteral("0:a:0"),
-                    QStringLiteral("-map_metadata"), QStringLiteral("0"),
-                    QStringLiteral("-c:a"), codecFor(outcome.bitDepth),
-                    QStringLiteral("-ar"), QString::number(sampleRate),
-                    QStringLiteral("-ac"), QString::number(channels),
-                    workingPath});
+    conversion.start(ffmpeg, QStringList{"-v", "error", "-nostdin", "-y", "-i", job.source,
+            "-map", "0:a:0", "-map_metadata", "0"} + djPcmOptions
+            + QStringList{"-rf64", "never", workingPath});
     if (!waitForProcess(conversion, 300000, m_cancelFlag, &outcome.message)) return outcome;
     if (QFileInfo(workingPath).size() == 0) {
         outcome.message = QStringLiteral("No se generó el WAV");
@@ -194,8 +177,14 @@ ConversionOutcome ConversionWorker::convert(const ConversionJob& job, int row) c
     {
         const QByteArray targetPath = workingPath.toLocal8Bit();
         TagLib::RIFF::WAV::File wav(targetPath.constData());
-        if (wav.isValid() && wav.audioProperties()) {
-            outcome.bitDepth = wav.audioProperties()->bitsPerSample();
+        const auto* audio = wav.audioProperties();
+        if (!wav.isValid() || !audio || audio->format() != 1 || audio->bitsPerSample() != 16
+                || audio->channels() != 2 || audio->sampleRate() != 44100
+                || QFileInfo(workingPath).size() > 0xffffffffLL) {
+            outcome.message = QStringLiteral("El WAV generado excede el perfil PCM de cabina o el límite de FAT32");
+            return outcome;
+        }
+        {
             const TagLib::PropertyMap restored = wav.properties();
             for (auto tag = properties.begin(); tag != properties.end(); ++tag) {
                 if (restored.value(tag->first) == tag->second) ++outcome.tagCount;
@@ -208,8 +197,7 @@ ConversionOutcome ConversionWorker::convert(const ConversionJob& job, int row) c
         }
     }
 
-    // 3) Prove the conversion is bit-exact by hashing the decoded PCM of both
-    //    files. No dithering, resampling or lossy step is involved.
+    // Compare the published samples with an independent decode to the target format.
     QString verifyError;
     const QByteArray originalPcm = decodedPcm(ffmpeg, job.source, &verifyError, m_cancelFlag);
     const QByteArray convertedPcm = originalPcm.isEmpty() ? QByteArray() : decodedPcm(ffmpeg, workingPath, &verifyError, m_cancelFlag);
@@ -218,9 +206,8 @@ ConversionOutcome ConversionWorker::convert(const ConversionJob& job, int row) c
                                   .arg(verifyError);
         return outcome;
     }
-    outcome.lossless = originalPcm == convertedPcm;
-    if (!outcome.lossless) {
-        outcome.message = QStringLiteral("El PCM no coincide: la conversión no es sin pérdida");
+    if (originalPcm != convertedPcm) {
+        outcome.message = QStringLiteral("El audio del WAV difiere del PCM de cabina esperado");
         return outcome;
     }
 
@@ -241,13 +228,9 @@ ConversionOutcome ConversionWorker::convert(const ConversionJob& job, int row) c
     }
     temporary.setAutoRemove(false);
     outcome.ok = true;
-    if (outcome.message.isEmpty()) {
-        outcome.message = QStringLiteral("Sin pérdida · %1 kHz · %2 bit · %3 canales · %4 tags")
-                                  .arg(sampleRate / 1000.0, 0, 'f', 1)
-                                  .arg(outcome.bitDepth)
-                                  .arg(channels)
-                                  .arg(outcome.tagCount);
-    }
+    outcome.lossless = sampleRate == 44100 && channels == 2 && bitDepth > 0 && bitDepth <= 16;
+    if (outcome.message.isEmpty())
+        outcome.message = QStringLiteral("WAV DJ verificado · 44,1 kHz · 16 bits · estéreo");
     return outcome;
 }
 

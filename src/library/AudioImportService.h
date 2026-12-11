@@ -23,6 +23,7 @@ class AudioImportService {
     static QString fileHash(const QString& filePath, const QAtomicInteger<bool>* cancel = nullptr);
 
     // The file extensions the importer currently accepts.
+    static bool needsVerifiedWav(const QString& path, bool convertFlac);
     static bool isSupportedExtension(const QString& filePath);
 
     // The depth of the sample in bits, when the format can tell it.

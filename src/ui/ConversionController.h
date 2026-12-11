@@ -65,6 +65,7 @@ class ConversionController : public QAbstractListModel {
     [[nodiscard]] QString outputDirectory() const { return m_outputDirectory; }
 
     Q_INVOKABLE void addFiles(const QList<QUrl>& urls);
+    Q_INVOKABLE void addPaths(const QStringList& paths);
     Q_INVOKABLE void addFolder(const QString& path);
     Q_INVOKABLE void removeAt(int row);
     Q_INVOKABLE void clear();
@@ -87,7 +88,7 @@ class ConversionController : public QAbstractListModel {
     void onWorkerFinished(int succeeded, int failed);
 
   private:
-    void collectFlacFiles(const QString& directory, QStringList& out) const;
+    void collectSourceFiles(const QString& directory, QStringList& out) const;
     void appendFile(const QString& path);
     void refreshTargets();
     void setStatus(const QString& text);

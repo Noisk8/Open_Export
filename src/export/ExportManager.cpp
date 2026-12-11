@@ -9,10 +9,16 @@
 #include <QFileInfo>
 #include <QSaveFile>
 #include <QImage>
+#include <QProcess>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonArray>
 #include <QSet>
 #include <QStringList>
 
 #include <stdexcept>
+#include <taglib/mp4file.h>
+#include <taglib/mp4properties.h>
 
 #include "export/ExportManifest.h"
 #include "export/ExportExtensions.h"
@@ -60,6 +66,29 @@ QString sanitize(const QString& value, const QString& fallback) {
 void checkRxAudio(const QString& path, int type, const core::Track& audio) {
     const bool pcm = type == 11 || type == 12;
     const bool rate = audio.sampleRate == 44100 || audio.sampleRate == 48000;
+    if (type == 1 || type == 4 || type == 12) {
+        QProcess probe;
+        probe.start("ffprobe", {"-v", "error", "-select_streams", "a:0", "-show_entries",
+                "stream=codec_name,profile,sample_rate,channels,bit_rate", "-of", "json",
+                QFileInfo(path).absoluteFilePath()});
+        if (!probe.waitForFinished(30000) || probe.exitCode() != 0)
+            throw std::runtime_error(QStringLiteral("No se pudo verificar con ffprobe: %1")
+                    .arg(path).toStdString());
+        const auto streams = QJsonDocument::fromJson(probe.readAllStandardOutput())
+                .object().value("streams").toArray();
+        const auto stream = streams.isEmpty() ? QJsonObject{} : streams.first().toObject();
+        const auto codec = stream.value("codec_name").toString();
+        const int hz = stream.value("sample_rate").toString().toInt();
+        const int bitrate = stream.value("bit_rate").toString().toInt();
+        const bool compatible = type == 12 ? (codec == "pcm_s16be" || codec == "pcm_s24be")
+                : ((type == 1 ? codec == "mp3" : codec == "aac" && stream.value("profile") == "LC")
+                        && (hz == 32000 || hz == 44100 || hz == 48000)
+                        && bitrate >= (type == 1 ? 32000 : 16000) && bitrate <= 320000);
+        if (!compatible || stream.value("channels").toInt() < 1 || stream.value("channels").toInt() > 2)
+            throw std::runtime_error(QStringLiteral("Audio fuera del perfil XDJ-RX: %1 (%2, %3 Hz, %4 bit/s)")
+                    .arg(path, codec).arg(hz).arg(bitrate).toStdString());
+        if (type != 12) return;
+    }
     if ((type != 1 && type != 4 && !pcm) || audio.channels < 1 || audio.channels > 2
             || (pcm && (!rate || (audio.sampleDepth != 16 && audio.sampleDepth != 24)))
             || (type == 11 && !library::AudioImportService::isIntegerPcmWav(path))) {
@@ -117,7 +146,14 @@ int ExportManager::fileTypeFor(const QString& filePath) {
     if (suffix == QStringLiteral("mp3")) {
         return 1;
     }
-    if (suffix == QStringLiteral("m4a") || suffix == QStringLiteral("aac")) {
+    if (suffix == QStringLiteral("m4a")) {
+        TagLib::MP4::File file(QFile::encodeName(filePath).constData());
+        const auto* properties = file.audioProperties();
+        if (!file.isValid() || !properties) return 0;
+        if (properties->codec() == TagLib::MP4::Properties::ALAC) return 6;
+        return properties->codec() == TagLib::MP4::Properties::AAC ? 4 : 0;
+    }
+    if (suffix == QStringLiteral("aac")) {
         return 4;
     }
     if (suffix == QStringLiteral("flac")) {
@@ -185,7 +221,8 @@ ExportLibrary ExportManager::buildLibrary(const QList<core::Playlist>& playlists
     for (const core::Track& track : tracks) {
         ExportTrack item;
         item.track = track;
-        if (useWavForFlac && track.filePath.endsWith(".flac", Qt::CaseInsensitive)) {
+        if (library::AudioImportService::needsVerifiedWav(track.filePath, useWavForFlac)) {
+            item.originalPath = track.filePath;
             const auto [path, hash] = repository.verifiedWav(track.fileHash);
             item.track.filePath = path;
             item.verifiedWavHash = hash;
@@ -344,8 +381,43 @@ ExportReport ExportManager::write(const ExportLibrary& library, const ExportOpti
         }
 
         // A previous export lets the incremental mode reuse unchanged files.
-        const ExportManifest previous =
-                options.incremental ? ExportManifest::load(root, nullptr) : ExportManifest();
+        const ExportManifest ownership = ExportManifest::load(root, nullptr);
+        const ExportManifest previous = options.incremental ? ownership : ExportManifest();
+        QSet<QString> reservedPaths;
+        QSet<QString> reservedAnalysis;
+        for (const auto& item : exportable) {
+            reservedPaths.insert(item.devicePath.toCaseFolded());
+            reservedAnalysis.insert(item.analyzePath);
+        }
+        for (auto& item : exportable) {
+            if (!options.copyAudio) continue;
+            const QFileInfo base(item.devicePath);
+            int suffix = 2;
+            QString candidate = item.devicePath;
+            while (true) {
+                const QString target = publication.destination(candidate);
+                const QFileInfo file(target);
+                if (!file.exists() || file.canonicalFilePath() == QFileInfo(item.track.filePath).canonicalFilePath()) break;
+                // Ownership is claimed by the manifest entry, not by the bytes:
+                // a file we published that later drifted (truncated write, manual
+                // edit) is still ours to repair. A path the manifest never listed
+                // is foreign, however similar its content looks.
+                if (ownership.ownedAudio.contains(candidate)) break;
+                if (callbacks.cancelled && callbacks.cancelled()) { report.cancelled = true; return report; }
+                do {
+                    candidate = QStringLiteral("%1/%2 (%3).%4").arg(base.path(), base.completeBaseName())
+                            .arg(suffix++).arg(base.suffix());
+                } while (reservedPaths.contains(candidate.toCaseFolded())
+                        || reservedAnalysis.contains(AnlzWriter::analysisPath(candidate)));
+            }
+            if (candidate != item.devicePath) {
+                item.devicePath = candidate;
+                item.fileName = QFileInfo(candidate).fileName();
+                item.analyzePath = AnlzWriter::analysisPath(candidate);
+                reservedPaths.insert(candidate.toCaseFolded());
+                reservedAnalysis.insert(item.analyzePath);
+            }
+        }
         ExportManifest next;
         next.valid = true;
         next.version = ExportManifest::kVersion;
@@ -404,6 +476,12 @@ ExportReport ExportManager::write(const ExportLibrary& library, const ExportOpti
                         item.fileName);
             }
 
+            if (!item.originalPath.isEmpty() && QFileInfo::exists(item.originalPath)
+                    && fileDigest(item.originalPath, callbacks) != track.fileHash) {
+                if (callbacks.cancelled && callbacks.cancelled()) { report.cancelled = true; return report; }
+                throw std::runtime_error(QStringLiteral("El original cambió. Vuelve a importarlo y convertirlo: %1")
+                        .arg(item.originalPath).toStdString());
+            }
             const QFileInfo sourceInfo(track.filePath);
             item.fileSize = sourceInfo.size();
             const QString audioTarget = publication.destination(item.devicePath);

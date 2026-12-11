@@ -1,3 +1,4 @@
+#include "library/AudioImportService.h"
 #include "ui/AnalysisController.h"
 
 #include <QFileInfo>
@@ -73,16 +74,28 @@ void AnalysisController::analyzeTracks(const QList<qint64>& ids, bool useWavForF
 }
 
 void AnalysisController::reanalyzeAll() {
+    // Recomputes every estimate while respecting each track's chosen source.
     startAnalysis(nullptr, false, true);
 }
 
-void AnalysisController::startAnalysis(const QList<qint64>* ids, bool useWavForFlac, bool forceReanalyze) {
+void AnalysisController::chooseBpm(const QList<qint64>& ids, int source) {
+    if (ids.isEmpty()) {
+        setStatus(QStringLiteral("Selecciona pistas para elegir su BPM"));
+        emit finished(0, 0);
+        return;
+    }
+    startAnalysis(&ids, false, true, static_cast<core::BpmSource>(qBound(0, source, 2)));
+}
+
+void AnalysisController::startAnalysis(const QList<qint64>* ids, bool useWavForFlac, bool forceReanalyze,
+                                       std::optional<core::BpmSource> source) {
     if (m_running) {
         return;
     }
     m_cancelRequested.storeRelaxed(false);
     m_saveFailures = 0;
     m_unscheduled = 0;
+    m_source = source;
     library::TrackRepository repository(m_db);
     auto tracks = ids ? repository.tracksByIds(*ids)
                       : (forceReanalyze ? repository.allTracks() : repository.unanalyzedTracks());
@@ -99,13 +112,17 @@ void AnalysisController::startAnalysis(const QList<qint64>* ids, bool useWavForF
         return;
     }
 
-    QList<QPair<qint64, QString>> jobs;
+    QList<AnalysisWorker::Job> jobs;
     for (const core::Track& track : tracks) {
         QString path = track.filePath;
-        if (useWavForFlac && path.endsWith(".flac", Qt::CaseInsensitive))
+        if (library::AudioImportService::needsVerifiedWav(path, useWavForFlac) && ids)
             path = repository.verifiedWav(track.fileHash).first;
-        if (QFileInfo(path).isFile()) jobs.append({track.id, path});
-        else if (ids && useWavForFlac && track.filePath.endsWith(".flac", Qt::CaseInsensitive))
+        if (QFileInfo(path).isFile()) {
+            // Without an override each track keeps the source the user chose for
+            // it; with one, the whole batch moves to that source.
+            const core::BpmSource source = m_source.value_or(track.bpmSource);
+            jobs.append({track.id, path, source != core::BpmSource::Detected});
+        } else if (ids && library::AudioImportService::needsVerifiedWav(track.filePath, useWavForFlac))
             ++m_unscheduled;
     }
     if (jobs.isEmpty()) {
@@ -168,14 +185,16 @@ void AnalysisController::onResult(qint64 trackId, const audio::AnalysisResult& r
         return;
     }
     core::Track track = tracks.first();
-    // El BPM del archivo original (etiquetado TBPM/BPM/TEMPO) es la fuente de
-    // verdad: se respeta al exportar. El detector solo completa cuando el track
-    // no trae BPM propio. El tempo detectado sigue generando el beat grid
-    // (result.beats), que se guarda por separado.
-    if (track.bpm <= 0.0) {
-        track.bpm = result.bpm;
+    if (result.ok) {
+        // The estimate never overwrites the tag, and the tag never overwrites
+        // the estimate. The tag is also restored from the file here, so a
+        // database migrated from the single-column schema heals on re-analysis.
+        track.bpmDetected = result.bpm;
+        if (result.taggedBpm > 0.0) track.bpmTagged = result.taggedBpm;
+        if (m_source) track.bpmSource = *m_source;
+        track.bpm = core::effectiveBpm(track);
+        track.musicalKey = result.musicalKey;
     }
-    track.musicalKey = result.musicalKey;
     if (result.duration > 0.0) {
         track.duration = result.duration;
     }

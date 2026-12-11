@@ -39,6 +39,8 @@ class LibraryController : public QAbstractListModel {
         AnalysisStatusRole,
         FilePathRole,
         MissingRole,
+        BpmTaggedRole,
+        BpmDetectedRole,
     };
     Q_ENUM(Roles)
 
@@ -79,6 +81,7 @@ class LibraryController : public QAbstractListModel {
     // Returns how many tracks were found again.
     Q_INVOKABLE int relocateMissing();
     Q_INVOKABLE QList<qint64> missingTrackIds();
+    Q_INVOKABLE int removeTracks(const QList<qint64>& ids);
     Q_INVOKABLE int removeMissing(const QList<qint64>& ids);
     // Repairs a single missing track by pointing it at a file the user chose.
     // Returns true when the path was updated and saved.

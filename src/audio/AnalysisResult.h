@@ -13,7 +13,8 @@ namespace audio {
 struct AnalysisResult {
     bool ok = false;
     QString error;
-    double bpm = 0.0;
+    double bpm = 0.0;       // the detector's estimate, never the tag
+    double taggedBpm = 0.0; // TBPM/BPM/TEMPO from the file, 0 when absent
     QString musicalKey; // Camelot notation, e.g. "8A"
     double duration = 0.0; // seconds
     QList<core::Beat> beats;

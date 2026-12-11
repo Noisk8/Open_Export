@@ -8,7 +8,7 @@ namespace ui {
 AnalysisWorker::AnalysisWorker(QObject* parent) : QObject(parent) {
 }
 
-void AnalysisWorker::setTracks(const QList<QPair<qint64, QString>>& tracks) {
+void AnalysisWorker::setTracks(const QList<Job>& tracks) {
     m_tracks = tracks;
 }
 
@@ -19,16 +19,17 @@ void AnalysisWorker::run() {
         if (m_cancelFlag != nullptr && m_cancelFlag->loadRelaxed()) {
             break;
         }
-        const auto& item = m_tracks.at(i);
-        emit progress(i, m_tracks.size(), item.second);
-        const audio::AnalysisResult result = audio::AudioAnalysisService::analyze(item.second, m_cancelFlag);
+        const Job& item = m_tracks.at(i);
+        emit progress(i, m_tracks.size(), item.path);
+        const audio::AnalysisResult result =
+                audio::AudioAnalysisService::analyze(item.path, m_cancelFlag, item.useTaggedTempo);
         if (m_cancelFlag && m_cancelFlag->loadRelaxed()) break;
         if (result.ok) {
             ++analyzed;
         } else {
             ++failed;
         }
-        emit resultReady(item.first, result);
+        emit resultReady(item.trackId, result);
     }
     emit finished(analyzed, failed);
 }
