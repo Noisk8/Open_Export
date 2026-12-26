@@ -56,6 +56,29 @@ class TestConversion : public QObject {
     Q_OBJECT
 
   private slots:
+    void preservesNativeResolutionByDefault() {
+        QTemporaryDir dir;
+        const auto source = dir.filePath("native.flac");
+        QVERIFY(makeFlac(source, true));
+        ui::ConversionController converter;
+        QVERIFY(converter.preserveResolution());
+        converter.setOutputDirectory(dir.path());
+        converter.addFiles({QUrl::fromLocalFile(source)});
+        QSignalSpy done(&converter, &ui::ConversionController::finished);
+        converter.start();
+        QTRY_VERIFY_WITH_TIMEOUT(done.count() > 0, 60000);
+        QCOMPARE(done.first()[0].toInt(), 1);
+        const auto index = converter.index(0);
+        QCOMPARE(converter.data(index, ui::ConversionController::SampleRateRole).toInt(), 96000);
+        QCOMPARE(converter.data(index, ui::ConversionController::ChannelsRole).toInt(), 6);
+        QCOMPARE(converter.data(index, ui::ConversionController::BitDepthRole).toInt(), 24);
+        QVERIFY(converter.data(index, ui::ConversionController::LosslessRole).toBool());
+        const auto wav = library::AudioImportService::readMetadata(dir.filePath("native.wav"));
+        QCOMPARE(wav.sampleRate, 96000);
+        QCOMPARE(wav.channels, 6);
+        QCOMPARE(wav.sampleDepth, 24);
+    }
+
     void convertsFlacForDjPlayback_data() {
         QTest::addColumn<bool>("multichannel");
         QTest::newRow("native PCM") << false;
@@ -73,6 +96,7 @@ class TestConversion : public QObject {
         QVERIFY(makeFlac(flac, multichannel));
 
         ui::ConversionController converter;
+        converter.setPreserveResolution(false);
         converter.setOutputDirectory(dir.path());
         converter.addFiles({QUrl::fromLocalFile(flac)});
         QCOMPARE(converter.rowCount(), 1);
@@ -179,6 +203,7 @@ class TestConversion : public QObject {
         existing.write("original wav bytes");
         existing.close();
         ui::ConversionController converter;
+        converter.setPreserveResolution(false);
         converter.setOutputDirectory(dir.path());
         converter.addFiles({QUrl::fromLocalFile(a), QUrl::fromLocalFile(b)});
         const QString targetA = converter.data(converter.index(0), ui::ConversionController::TargetRole).toString();
@@ -228,6 +253,7 @@ class TestConversion : public QObject {
         const QByteArray oldPath = qgetenv("PATH");
         qputenv("PATH", dir.path().toLocal8Bit());
         ui::ConversionController converter;
+        converter.setPreserveResolution(false);
         converter.addFiles({QUrl::fromLocalFile(source)});
         QSignalSpy done(&converter, &ui::ConversionController::finished);
         converter.start();
@@ -242,6 +268,7 @@ class TestConversion : public QObject {
 
     void rejectsNonFlacFiles() {
         ui::ConversionController converter;
+        converter.setPreserveResolution(false);
         QTemporaryDir dir;
         const QString path = dir.path() + QStringLiteral("/notaudio.txt");
         QFile file(path);
@@ -259,6 +286,7 @@ class TestConversion : public QObject {
         QVERIFY(makeFlac(a));
         QVERIFY(makeFlac(b));
         ui::ConversionController converter;
+        converter.setPreserveResolution(false);
         converter.addFiles({QUrl::fromLocalFile(a), QUrl::fromLocalFile(a),
                 QUrl::fromLocalFile(b)});
         QCOMPARE(converter.rowCount(), 2);

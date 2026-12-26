@@ -10,17 +10,16 @@ namespace audio {
 
 // AudioAnalysisService decodes an audio file and derives the musical data
 // that the Pioneer ANLZ files carry: tempo, beat grid, tonalidad and the
-// waveform envelope.
+// waveform envelope. Bar position is unknown; no downbeat detector is claimed.
 //
 // The PCM is decoded with the external `ffmpeg` binary (mono, 22050 Hz,
 // 32 bit float little endian), so the project does not need the libav
 // development headers. All the signal processing is plain C++.
 //
-// This is an *estimate*, not a rekordbox analysis: the tempo comes from the
-// autocorrelation of an onset envelope, the phase from the strongest beat
-// alignment, and the key from a chromagram correlated against
-// Krumhansl-Schmuckler profiles. It is enough for a player to show a usable
-// beat grid, key and waveform.
+// Tempo is seeded by autocorrelation and the untagged grid follows local
+// onsets. Tagged grids remain fixed by user choice. Key profiles use chroma
+// accumulated across the file. Confidence is a relative margin, not calibrated
+// probability. Results need musical review.
 class AudioAnalysisService {
   public:
     // Decodes and analyses a file. Never throws; check `ok` and `error`.
@@ -30,6 +29,9 @@ class AudioAnalysisService {
     // changes `AnalysisResult::bpm`, which is always the estimate, so callers
     // can keep the tag and the estimate side by side.
     [[nodiscard]] static AnalysisResult analyze(const QString& filePath, const QAtomicInteger<bool>* cancel = nullptr, bool useTaggedTempo = true);
+
+    // Classifies C..B chroma magnitudes; empty for silence.
+    [[nodiscard]] static QString keyFromChroma(const double chroma[12], double* confidence = nullptr);
 
     // True when an ffmpeg executable is reachable.
     [[nodiscard]] static bool ffmpegAvailable();

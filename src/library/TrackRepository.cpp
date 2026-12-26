@@ -24,7 +24,7 @@ constexpr const char* kTrackColumns =
         "id, title, artist, album, genre, label, comment, isrc, mix_name, composer, "
         "year, duration, file_path, file_hash, sample_rate, sample_depth, bitrate, "
         "channels, bpm, musical_key, track_number, disc_number, rating, color_id, "
-        "analysis_status, created_at, date_added, bpm_tagged, bpm_detected, bpm_source";
+        "analysis_status, created_at, date_added, bpm_tagged, bpm_detected, bpm_source, key_confidence";
 } // namespace
 
 TrackRepository::TrackRepository(DatabaseManager& db) : m_db(db) {
@@ -37,12 +37,12 @@ qint64 TrackRepository::insertTrack(const core::Track& track) {
             (title, artist, album, genre, label, comment, isrc, mix_name, composer,
              year, duration, file_path, file_hash, sample_rate, sample_depth, bitrate,
              channels, bpm, musical_key, track_number, disc_number, rating, color_id,
-             analysis_status, date_added, bpm_tagged, bpm_detected, bpm_source)
+             analysis_status, date_added, bpm_tagged, bpm_detected, bpm_source, key_confidence)
         VALUES
             (:title, :artist, :album, :genre, :label, :comment, :isrc, :mix_name, :composer,
              :year, :duration, :file_path, :file_hash, :sample_rate, :sample_depth, :bitrate,
              :channels, :bpm, :musical_key, :track_number, :disc_number, :rating, :color_id,
-             :analysis_status, :date_added, :bpm_tagged, :bpm_detected, :bpm_source)
+             :analysis_status, :date_added, :bpm_tagged, :bpm_detected, :bpm_source, :key_confidence)
     )SQL"));
     q.bindValue(QStringLiteral(":title"), text(track.title));
     q.bindValue(QStringLiteral(":artist"), text(track.artist));
@@ -63,6 +63,7 @@ qint64 TrackRepository::insertTrack(const core::Track& track) {
     q.bindValue(QStringLiteral(":channels"), track.channels);
     q.bindValue(QStringLiteral(":bpm"), track.bpm);
     q.bindValue(QStringLiteral(":musical_key"), text(track.musicalKey));
+    q.bindValue(QStringLiteral(":key_confidence"), track.keyConfidence);
     q.bindValue(QStringLiteral(":track_number"), track.trackNumber);
     q.bindValue(QStringLiteral(":disc_number"), track.discNumber);
     q.bindValue(QStringLiteral(":rating"), track.rating);
@@ -139,7 +140,7 @@ bool TrackRepository::updateTrack(const core::Track& track) {
             bpm = :bpm, musical_key = :musical_key, track_number = :track_number,
             disc_number = :disc_number, rating = :rating, color_id = :color_id,
             analysis_status = :analysis_status, bpm_tagged = :bpm_tagged,
-            bpm_detected = :bpm_detected, bpm_source = :bpm_source
+            bpm_detected = :bpm_detected, bpm_source = :bpm_source, key_confidence = :key_confidence
         WHERE id = :id
     )SQL"));
     q.bindValue(QStringLiteral(":id"), track.id);
@@ -161,6 +162,7 @@ bool TrackRepository::updateTrack(const core::Track& track) {
     q.bindValue(QStringLiteral(":channels"), track.channels);
     q.bindValue(QStringLiteral(":bpm"), track.bpm);
     q.bindValue(QStringLiteral(":musical_key"), text(track.musicalKey));
+    q.bindValue(QStringLiteral(":key_confidence"), track.keyConfidence);
     q.bindValue(QStringLiteral(":track_number"), track.trackNumber);
     q.bindValue(QStringLiteral(":disc_number"), track.discNumber);
     q.bindValue(QStringLiteral(":rating"), track.rating);
@@ -205,6 +207,7 @@ core::Track TrackRepository::readTrack(const QSqlQuery& q) const {
     t.bpmTagged = q.value(27).toDouble();
     t.bpmDetected = q.value(28).toDouble();
     t.bpmSource = static_cast<core::BpmSource>(q.value(29).toInt());
+    t.keyConfidence = q.value(30).toDouble();
     if (!t.dateAdded.isValid()) {
         t.dateAdded = t.createdAt;
     }

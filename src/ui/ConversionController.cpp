@@ -231,7 +231,7 @@ void ConversionController::start() {
         entry.status = 0;
         entry.message.clear();
         entry.lossless = false;
-        jobs.append({entry.source, entry.target});
+        jobs.append({entry.source, entry.target, m_preserveResolution});
     }
     emit dataChanged(index(0), index(static_cast<int>(m_entries.size()) - 1));
 

@@ -41,6 +41,7 @@ class LibraryController : public QAbstractListModel {
         MissingRole,
         BpmTaggedRole,
         BpmDetectedRole,
+        KeyConfidenceRole,
     };
     Q_ENUM(Roles)
 

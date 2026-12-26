@@ -26,7 +26,7 @@ enum class BpmSource {
 
 // A single beat of the analysed beat grid.
 //
-// `number` is the position inside the bar (1 = downbeat, 2..4 = the other
+// `number` is 0 when bar position is unknown, otherwise the position inside the bar (1 = downbeat, 2..4 = the other
 // beats), `time` is the offset in seconds from the start of the track and
 // `tempo` is the BPM in effect at that beat.
 struct Beat {
@@ -86,6 +86,7 @@ struct Track {
     double bpmTagged = 0.0;   // TBPM from the file, never overwritten by analysis
     double bpmDetected = 0.0; // estimate from the audio, never overwritten by a tag
     BpmSource bpmSource = BpmSource::Auto;
+    double keyConfidence = 0.0; // Relative score margin, not a probability.
     QString musicalKey; // Camelot notation, e.g. "8A"
     int trackNumber = 0;
     int discNumber = 0;

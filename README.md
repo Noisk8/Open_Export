@@ -405,15 +405,16 @@ exportación estándar.
 
 - **BPM** por autocorrelación de una envolvente de onsets (con refuerzo de
   armónicos y corrección de octava);
-- **beat grid** alineando la fase con los onsets más fuertes, con numeración
-  de compás 1–4;
+- **beat grid** siguiendo onsets locales y variaciones graduales de tempo;
+  si se elige BPM etiquetado, conserva una rejilla fija. No detecta compás;
 - **tonalidad** con un cromagrama (FFT de 4096 puntos) correlacionado con los
-  perfiles de Krumhansl-Schmuckler, convertida a notación Camelot ("8A", …);
+  perfiles de Krumhansl-Schmuckler a lo largo de toda la pista, convertida a
+  Camelot. La interfaz muestra confianza relativa y marca tonos inciertos con `?`;
 - **waveform** de picos a 150 columnas por segundo.
 
-Es una **estimación propia**, no un análisis de rekordbox: suficiente para que
-un reproductor muestre beat grid, tonalidad y forma de onda, pero no idéntica
-a la de Pioneer.
+Es una **estimación propia** que requiere revisión musical. El seguimiento local
+no garantiza identificar correctamente síncopas, silencios o saltos abruptos
+de tempo. La compatibilidad física depende del modelo y firmware ensayados.
 
 ## Conversión FLAC → WAV
 
@@ -421,8 +422,8 @@ El botón **«Convertir FLAC → WAV»** abre una **ventana independiente** con 
 propia cola de archivos (arrastrar, añadir archivos o una carpeta) y carpeta de
 destino. Cada conversión:
 
-1. Genera un WAV RIFF con PCM entero de 16 bits, 44,1 kHz y dos canales.
-2. Ajusta la frecuencia y mezcla los canales cuando el FLAC lo necesita.
+1. Por defecto conserva frecuencia, canales y profundidad del FLAC en WAV. El perfil de compatibilidad opcional genera PCM de 16 bits, 44,1 kHz y dos canales, con posible reducción de resolución.
+2. Remuestrea y mezcla canales únicamente al seleccionar el perfil de compatibilidad.
 3. Copia las etiquetas y la carátula con TagLib e informa si solo pudo
    conservar parte de las etiquetas.
 4. Comprueba el formato final y el límite de tamaño de FAT32. Compara los
@@ -478,3 +479,10 @@ se ejecuta al final del `CMakeLists.txt`.
 
 Véase [LICENSE](LICENSE). El objetivo es GPL-3.0-or-later; revisar obligaciones
 de Qt (LGPL), TagLib (LGPL/MPL) y FFmpeg (LGPL/GPL) antes de distribuir.
+
+### Alcance de la validación musical
+
+La detección de beats no confirma el compás. Las rejillas nuevas conservan
+la posición de compás como desconocida; la exportación ANLZ usa un ciclo
+1–4 convencional. Consulta [validación musical y de reproductores](docs/audio-validation.md)
+para reproducir los ensayos y registrar pruebas físicas por modelo y firmware.

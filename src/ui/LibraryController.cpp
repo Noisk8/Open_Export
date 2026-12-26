@@ -120,6 +120,7 @@ QVariant LibraryController::data(const QModelIndex& index, int role) const {
     case DurationRole: return t.duration;
     case BpmRole: return t.bpm;
     case KeyRole: return t.musicalKey;
+    case KeyConfidenceRole: return t.keyConfidence;
     case AnalysisStatusRole: return static_cast<int>(t.analysisStatus);
     case FilePathRole: return t.filePath;
     case MissingRole: return !QFileInfo(t.filePath).isFile();
@@ -140,6 +141,7 @@ QHash<int, QByteArray> LibraryController::roleNames() const {
             {DurationRole, "duration"},
             {BpmRole, "bpm"},
             {KeyRole, "key"},
+            {KeyConfidenceRole, "keyConfidence"},
             {AnalysisStatusRole, "analysisStatus"},
             {FilePathRole, "filePath"},
             {MissingRole, "missing"},

@@ -21,15 +21,20 @@ namespace {
 // Writes a mono 16 bit WAV made of short 1 kHz bursts at a known tempo. The
 // onset envelope of this signal has a very clear periodicity, so it is a good
 // fixture for the tempo and beat grid detectors.
-bool writePulseWave(const QString& path, double bpm, double seconds) {
+bool writePulseWave(const QString& path, double bpm, double seconds, double offset = 0.0, double endBpm = 0.0) {
     constexpr int kRate = 44100;
     const int total = static_cast<int>(kRate * seconds);
     const double period = 60.0 / bpm;
 
+    std::vector<double> pulses;
+    for (double t = offset; t < seconds; t += 60 / (endBpm > 0 ? bpm + (endBpm - bpm) * t / seconds : bpm))
+        pulses.push_back(t);
+    size_t pulse = 0;
     QByteArray pcm(total * 2, 0);
     for (int i = 0; i < total; ++i) {
         const double time = static_cast<double>(i) / kRate;
-        const double phase = std::fmod(time, period);
+        while (pulse + 1 < pulses.size() && pulses[pulse + 1] <= time) ++pulse;
+        const double phase = time < offset ? period : time - pulses[pulse];
         const double envelope = phase < 0.06 ? std::exp(-phase * 45.0) : 0.0;
         const double sample =
                 std::sin(2.0 * M_PI * 1000.0 * time) * envelope * 22000.0;
@@ -92,6 +97,38 @@ class TestAnalysis : public QObject {
     Q_OBJECT
 
   private slots:
+    void exactKeys_data() {
+        QTest::addColumn<int>("root");
+        QTest::addColumn<bool>("minor");
+        QTest::addColumn<QString>("expected");
+        const QStringList major{"8B","3B","10B","5B","12B","7B","2B","9B","4B","11B","6B","1B"};
+        const QStringList minorKeys{"5A","12A","7A","2A","9A","4A","11A","6A","1A","8A","3A","10A"};
+        for (int root = 0; root < 12; ++root) {
+            QTest::newRow(qPrintable(QString("major-%1").arg(root))) << root << false << major[root];
+            QTest::newRow(qPrintable(QString("minor-%1").arg(root))) << root << true << minorKeys[root];
+        }
+    }
+    void exactKeys() {
+        QFETCH(int, root);
+        QFETCH(bool, minor);
+        QFETCH(QString, expected);
+        // Independent symbolic triads: no detector profile copied into fixtures.
+        double chroma[12] = {};
+        chroma[root] = 3;
+        chroma[(root + (minor ? 3 : 4)) % 12] = 2;
+        chroma[(root + 7) % 12] = 2;
+        QCOMPARE(audio::AudioAnalysisService::keyFromChroma(chroma), expected);
+        QTemporaryDir dir;
+        const QString path = dir.filePath("triad.wav");
+        const auto hz = [](int midi) { return 440.0 * std::pow(2.0, (midi - 69) / 12.0); };
+        const QString signal = QString("aevalsrc=0.3*sin(2*PI*%1*t)+0.2*sin(2*PI*%2*t)+0.2*sin(2*PI*%3*t):s=44100:d=2")
+                .arg(hz(60 + root), 0, 'f', 8)
+                .arg(hz(60 + root + (minor ? 3 : 4)), 0, 'f', 8)
+                .arg(hz(67 + root), 0, 'f', 8);
+        QCOMPARE(QProcess::execute("ffmpeg", {"-v", "error", "-f", "lavfi", "-i", signal, path}), 0);
+        QCOMPARE(audio::AudioAnalysisService::analyze(path).musicalKey, expected);
+    }
+
     void ffmpegIsPresent() {
         QVERIFY(audio::AudioAnalysisService::ffmpegAvailable());
     }
@@ -107,12 +144,12 @@ class TestAnalysis : public QObject {
         QVERIFY2(std::abs(result.bpm - 120.0) < 3.0,
                 qPrintable(QStringLiteral("BPM detectado: %1").arg(result.bpm)));
         QVERIFY(result.beats.size() >= 20);
-        // Beat numbers cycle 1..4 and the tempo is carried on every beat.
-        QCOMPARE(result.beats.first().number, 1);
-        QCOMPARE(result.beats.at(1).number, 2);
-        QVERIFY(std::abs(result.beats.at(1).time - result.beats.first().time - 0.5) < 0.01);
+        // Beat phase does not establish bar position.
+        QCOMPARE(result.beats.first().number, 0);
+        QCOMPARE(result.beats.at(1).number, 0);
+        QVERIFY(std::abs(result.beats.at(1).time - result.beats.first().time - 0.5) < 0.025);
         for (const core::Beat& beat : result.beats) {
-            QVERIFY(std::abs(beat.tempo - result.bpm) < 0.001);
+            QVERIFY(beat.tempo > 0);
         }
     }
 
@@ -164,9 +201,8 @@ class TestAnalysis : public QObject {
             // Asking for the estimate instead moves the grid, not the stored tag.
             const auto fromAudio = audio::AudioAnalysisService::analyze(tagged, nullptr, false);
             QVERIFY(fromAudio.ok);
-            QVERIFY2(std::abs(fromAudio.beats.first().tempo - fromAudio.bpm) < 0.001,
-                    qPrintable(QStringLiteral("grid %1 vs estimate %2")
-                                       .arg(fromAudio.beats.first().tempo).arg(fromAudio.bpm)));
+            QVERIFY2(std::abs(fromAudio.beats.first().tempo - bpm) < 10,
+                    qPrintable(QString("reference %1 first tempo %2 first time %3").arg(bpm).arg(fromAudio.beats.first().tempo).arg(fromAudio.beats.first().time)));
             QVERIFY2(std::abs(fromAudio.bpm - bpm) < 3.0,
                     qPrintable(QStringLiteral("%1 BPM fixture estimated %2").arg(bpm).arg(fromAudio.bpm)));
         }
@@ -183,9 +219,80 @@ class TestAnalysis : public QObject {
         QFETCH(double, bpm);
         QTemporaryDir dir;
         const QString path = dir.filePath("beat.wav");
-        QVERIFY(writePulseWave(path, bpm, 20.0));
+        QVERIFY(writePulseWave(path, bpm, 120.0, 0.137));
         const auto result = audio::AudioAnalysisService::analyze(path);
+        QVERIFY(!result.beats.isEmpty());
+        const double period = 60.0 / bpm;
+        const double phase = std::remainder(result.beats.first().time - 0.137, period);
+        const double drift = result.beats.last().time - result.beats.first().time
+                - (result.beats.size() - 1) * period;
+        qInfo("reference=%.3f bpm_error=%.6f phase_ms=%.3f drift_ms=%.3f", bpm,
+              result.bpm - bpm, phase * 1000, drift * 1000);
+        QVERIFY(std::isfinite(phase) && std::isfinite(drift));
+        // Characterization limits, not professional timing requirements.
+        QVERIFY(std::abs(phase) < 0.010);
+        QVERIFY(std::abs(drift) < 0.010);
         QVERIFY2(std::abs(result.bpm - bpm) < 1, qPrintable(QString::number(result.bpm)));
+    }
+
+    void followsChangingTempo_data() {
+        QTest::addColumn<double>("startBpm");
+        QTest::addColumn<double>("endBpm");
+        QTest::newRow("accelerando") << 100.0 << 150.0;
+        QTest::newRow("ritardando") << 150.0 << 100.0;
+    }
+    void followsChangingTempo() {
+        QFETCH(double, startBpm);
+        QFETCH(double, endBpm);
+        QTemporaryDir dir;
+        const auto path = dir.filePath("ramp.wav");
+        QVERIFY(writePulseWave(path, startBpm, 90, 0.137, endBpm));
+        const auto result = audio::AudioAnalysisService::analyze(path);
+        QVERIFY(result.ok);
+        std::vector<double> expected;
+        for (double t = 0.137; t < 90; t += 60 / (startBpm + (endBpm - startBpm) * t / 90)) expected.push_back(t);
+        QCOMPARE(result.beats.size(), qsizetype(expected.size()));
+        double maxError = 0;
+        for (int i = 0; i < result.beats.size(); ++i) {
+            maxError = std::max(maxError, std::abs(result.beats[i].time - expected[i]));
+            QCOMPARE(result.beats[i].number, 0);
+        }
+        qInfo("variable tempo maximum timing error_ms=%.3f", maxError * 1000);
+        QVERIFY(maxError < 0.010);
+        QVERIFY(std::abs(result.beats.last().tempo - result.beats.first().tempo) > 35);
+        library::DatabaseManager db(dir.filePath("library.db"));
+        QString error;
+        QVERIFY2(db.open(&error), qPrintable(error));
+        library::TrackRepository repository(db);
+        core::Track track;
+        track.filePath = path;
+        track.fileHash = "variable-tempo-fixture";
+        track.id = repository.insertTrack(track);
+        QVERIFY(track.id > 0);
+        QVERIFY(repository.saveAnalysis(track, result.beats, result.peaks));
+        const auto stored = repository.beats(track.id);
+        QCOMPARE(stored.size(), result.beats.size());
+        for (int i = 0; i < stored.size(); ++i) {
+            QCOMPARE(stored[i].time, result.beats[i].time);
+            QCOMPARE(stored[i].tempo, result.beats[i].tempo);
+            QCOMPARE(stored[i].number, 0);
+        }
+    }
+
+    void keyUsesAudioAfterTwoMinutes() {
+        QTemporaryDir dir;
+        const auto path = dir.filePath("late.wav");
+        const QString signal = R"(aevalsrc=if(lt(t\,125)\,0\,0.3*sin(2*PI*261.625565*t)+0.2*sin(2*PI*329.627557*t)+0.2*sin(2*PI*391.995436*t)):s=22050:d=130)";
+        QCOMPARE(QProcess::execute("ffmpeg", {"-v", "error", "-f", "lavfi", "-i", signal, path}), 0);
+        const auto result = audio::AudioAnalysisService::analyze(path);
+        QCOMPARE(result.musicalKey, QString("8B"));
+        QVERIFY(result.keyConfidence > 0);
+        QVERIFY(result.keyConfidence <= 1);
+        double uniform[12];
+        std::fill(std::begin(uniform), std::end(uniform), 1.0);
+        double confidence = 1;
+        QVERIFY(audio::AudioAnalysisService::keyFromChroma(uniform, &confidence).isEmpty());
+        QCOMPARE(confidence, 0.0);
     }
 
     void waveformHasTheRightResolution() {
@@ -449,6 +556,8 @@ class TestAnalysis : public QObject {
         QVERIFY(!tracks.first().musicalKey.isEmpty());
         QCOMPARE(tracks.first().analysisStatus, core::AnalysisStatus::Analyzed);
         QVERIFY(repository.beats(id).size() > 10);
+        QCOMPARE(repository.beats(id).first().number, 0);
+        QVERIFY(tracks.first().keyConfidence >= 0 && tracks.first().keyConfidence <= 1);
         QVERIFY(!repository.waveform(id, 0).isEmpty());
         // The estimate is stored on its own; with no tag the effective value is
         // that estimate and the source stays automatic.

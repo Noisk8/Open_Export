@@ -8,7 +8,7 @@ namespace opendeck {
 namespace library {
 
 namespace {
-constexpr int kSchemaVersion = 5;
+constexpr int kSchemaVersion = 6;
 
 // Runs a list of statements one by one: the SQLite driver does not reliably
 // execute several statements in a single exec().
@@ -268,6 +268,9 @@ bool DatabaseManager::applyMigration(int version) {
                 && ensureColumn(m_db, QStringLiteral("tracks"), QStringLiteral("bpm_source"),
                         QStringLiteral("INTEGER NOT NULL DEFAULT 0"));
 
+    case 6:
+        return ensureColumn(m_db, QStringLiteral("tracks"), QStringLiteral("key_confidence"),
+                            QStringLiteral("REAL NOT NULL DEFAULT 0"));
     default:
         return false;
     }

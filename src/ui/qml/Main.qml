@@ -1675,11 +1675,13 @@ ApplicationWindow {
                         // The tag and the estimate are stored apart: show both so
                         // the effective value in the row is explainable.
                         HoverHandler { id: rowHover }
-                        ToolTip.visible: rowHover.hovered && (model.bpmTagged > 0 || model.bpmDetected > 0)
+                        ToolTip.visible: rowHover.hovered
                         ToolTip.text: "BPM etiqueta: "
                                       + (model.bpmTagged > 0 ? model.bpmTagged.toFixed(2) : "—")
                                       + "   BPM audio: "
                                       + (model.bpmDetected > 0 ? model.bpmDetected.toFixed(2) : "—")
+                                      + "\nConfianza tonal relativa: " + Math.round(model.keyConfidence * 100) + "/100 (no es probabilidad)"
+                                      + "\n? indica tono incierto. Beats estimados; compás no confirmado."
                         DropArea {
                             anchors.fill: parent
                             keys: ["track-order"]
@@ -1716,7 +1718,7 @@ ApplicationWindow {
                                 analysisStatus: model.analysisStatus
                                 values: ({number: index + 1, title: (missing ? "⚠ " : "") + (model.title || "(sin título)"),
                                     artist: model.artist || "—", bpm: model.bpm > 0 ? model.bpm.toFixed(1) : "—",
-                                    key: model.key || "—", duration: window.formatDuration(model.duration),
+                                    key: model.key ? model.key + (model.keyConfidence < 0.25 ? " ?" : "") : "—", duration: window.formatDuration(model.duration),
                                     status: window.statusLabel(model.analysisStatus)})
                             }
                             OdeButton {

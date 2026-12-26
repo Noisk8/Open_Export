@@ -136,6 +136,27 @@ class TestAnlz : public QObject {
         QCOMPARE(path.body.mid(4), expectedBytes);
     }
 
+    void unknownBarPositionUsesWireConventionOnly() {
+        auto data = makeData();
+        for (auto& beat : data.beats) beat.number = 0;
+        const auto list = sections(device::AnlzWriter::buildDat(data));
+        QCOMPARE(readU16BE(list.at(2).body, 12), 1);
+        QCOMPARE(readU16BE(list.at(2).body, 20), 2);
+        QCOMPARE(data.beats.first().number, 0);
+    }
+
+    void variableTempoSurvivesExport() {
+        auto data = makeData();
+        data.beats = {{0, 0.137, 100}, {0, 0.737, 125}, {0, 1.217, 150}};
+        const auto list = sections(device::AnlzWriter::buildDat(data));
+        const auto body = list.at(2).body;
+        QCOMPARE(readU32BE(body, 8), 3u);
+        for (int i = 0; i < data.beats.size(); ++i) {
+            QCOMPARE(readU16BE(body, 14 + 8 * i), qRound(data.beats[i].tempo * 100));
+            QCOMPARE(readU32BE(body, 16 + 8 * i), quint32(qRound(data.beats[i].time * 1000)));
+        }
+    }
+
     void beatGridSection() {
         const QList<Section> list = sections(device::AnlzWriter::buildDat(makeData()));
         const Section& grid = list.at(2);

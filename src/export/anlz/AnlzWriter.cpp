@@ -143,8 +143,13 @@ Section makeBeatGridSection(const QList<core::Beat>& beats) {
     putU32(body, 0);
     putU32(body, 0x00080000);
     putU32(body, static_cast<quint32>(beats.size()));
+    int position = 0;
     for (const core::Beat& beat : beats) {
-        putU16(body, static_cast<quint16>(qBound(1, beat.number, 4)));
+        // Wire format requires 1..4. Unknown bar positions get a compatibility
+        // cycle only here; this is not a detected downbeat.
+        const int number = beat.number == 0 ? position % 4 + 1 : beat.number;
+        ++position;
+        putU16(body, static_cast<quint16>(qBound(1, number, 4)));
         putU16(body, static_cast<quint16>(qBound(0, qRound(beat.tempo * 100.0), 65535)));
         putU32(body, static_cast<quint32>(qMax(0, qRound(beat.time * 1000.0))));
     }

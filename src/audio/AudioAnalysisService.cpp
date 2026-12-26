@@ -18,8 +18,8 @@ namespace audio {
 namespace {
 
 constexpr int kFftSize = 4096;
+constexpr int kOnsetHop = 128; // local alignment at ~5.8 ms
 constexpr int kHopSize = 512; // ~23.2 ms at 22050 Hz
-constexpr int kChromaSeconds = 120; // the key is estimated from the first two minutes
 constexpr int kChromaHop = kFftSize * 2; // non-overlapping windows keep the FFT cost low
 
 // Krumhansl-Schmuckler key profiles, starting at C.
@@ -64,10 +64,28 @@ void fft(std::vector<std::complex<float>>& data) {
     }
 }
 
+// Accumulate throughout the file with bounded memory, including late sections.
+void accumulateChroma(const std::vector<float>& samples, double chroma[12]) {
+    std::vector<std::complex<float>> window(kFftSize);
+    for (int i = 0; i < kFftSize; ++i) {
+        const double hann = 0.5 * (1.0 - std::cos(2.0 * M_PI * i / (kFftSize - 1)));
+        window[i] = std::complex<float>(samples[i] * hann, 0);
+    }
+    fft(window);
+    for (int bin = 1; bin < kFftSize / 2; ++bin) {
+        const double frequency = double(bin) * AudioAnalysisService::kSampleRate / kFftSize;
+        if (frequency < 65 || frequency > 2000) continue;
+        const int pitch = int(std::round(69 + 12 * std::log2(frequency / 440))) % 12;
+        chroma[pitch] += std::abs(window[bin]);
+    }
+}
+
 struct DecodedAudio {
     qint64 count = 0;
-    std::vector<float> keySamples;
+    std::vector<float> keyWindow;
+    double chroma[12] = {};
     std::vector<double> envelope;
+    std::vector<double> onsetEnvelope;
     std::vector<float> peaks;
 };
 
@@ -92,7 +110,7 @@ DecodedAudio decode(const QString& filePath, QString* error, const QAtomicIntege
                     QStringLiteral("-")});
     DecodedAudio audio;
     QByteArray remainder;
-    double energy = 0, previous = 0;
+    double energy = 0, previous = 0, onsetEnergy = 0, previousOnset = 0;
     constexpr int rate = AudioAnalysisService::kSampleRate;
     constexpr int columns = AudioAnalysisService::kWaveformColumnsPerSecond;
     const bool ok = waitForProcess(process, 180000, cancel, error, [&](const QByteArray& chunk) {
@@ -102,12 +120,26 @@ DecodedAudio decode(const QString& filePath, QString* error, const QAtomicIntege
         for (size_t offset = 0; offset < aligned; offset += sizeof(float)) {
             float sample;
             std::memcpy(&sample, bytes.constData() + offset, sizeof(sample));
-            if (audio.count < rate * kChromaSeconds) audio.keySamples.push_back(sample);
+            if (audio.count % kChromaHop < kFftSize) {
+                audio.keyWindow.push_back(sample);
+                if (audio.keyWindow.size() == kFftSize) {
+                    accumulateChroma(audio.keyWindow, audio.chroma);
+                    audio.keyWindow.clear();
+                }
+            }
             const size_t column = audio.count * columns / rate;
             if (column == audio.peaks.size()) audio.peaks.push_back(0);
             audio.peaks[column] = std::max(audio.peaks[column], std::abs(sample));
             energy += static_cast<double>(sample) * sample;
-            if (++audio.count % kHopSize == 0) {
+            onsetEnergy += static_cast<double>(sample) * sample;
+            ++audio.count;
+            if (audio.count % kOnsetHop == 0) {
+                const double rms = std::sqrt(onsetEnergy / kOnsetHop);
+                audio.onsetEnvelope.push_back(std::max(0.0, rms - previousOnset));
+                previousOnset = rms;
+                onsetEnergy = 0;
+            }
+            if (audio.count % kHopSize == 0) {
                 const double rms = std::sqrt(energy / kHopSize);
                 audio.envelope.push_back(std::max(0.0, rms - previous));
                 previous = rms;
@@ -261,11 +293,58 @@ QList<core::Beat> buildBeatGrid(const Tempo& tempo, double duration) {
     int index = 0;
     for (double time = first; time <= duration; time += period, ++index) {
         core::Beat beat;
-        beat.number = (index % 4) + 1;
+        beat.number = 0; // Beat detected; bar position is unknown.
         beat.time = time;
         beat.tempo = tempo.bpm;
         beats.append(beat);
     }
+    return beats;
+}
+
+// Follow local onsets rather than extrapolating one global period. The seed
+// comes from the opening window, allowing later tempo changes to be followed.
+QList<core::Beat> followBeats(const std::vector<double>& envelope,
+                            const std::vector<double>& coarse, const Tempo& global,
+                            double duration) {
+    const double step = double(kOnsetHop) / AudioAnalysisService::kSampleRate;
+    const int seedSize = std::min(int(coarse.size()), 8 * AudioAnalysisService::kSampleRate / kHopSize);
+    const std::vector<double> opening(coarse.begin(), coarse.begin() + seedSize);
+    const auto seed = detectTempo(opening, 0);
+    double period = 60 / (seed.bpm > 0 ? seed.bpm : global.bpm);
+    if (!std::isfinite(period) || period <= 0) return {};
+    double maximum = 0;
+    for (double value : envelope) maximum = std::max(maximum, value);
+    if (maximum <= 0) return {};
+    std::vector<double> onsets;
+    for (int i = 0; i < int(envelope.size()); ++i) {
+        const double value = envelope[i];
+        if (value < maximum * 0.12) continue;
+        if (i > 0 && value < envelope[i - 1]) continue;
+        if (i + 1 < int(envelope.size()) && value <= envelope[i + 1]) continue;
+        onsets.push_back(i * step);
+    }
+    if (onsets.empty()) return buildBeatGrid(global, duration);
+    QList<core::Beat> beats;
+    double time = onsets.front();
+    size_t cursor = 1;
+    while (time <= duration) {
+        beats.append({0, time, 60 / period});
+        const double expected = time + period;
+        while (cursor < onsets.size() && onsets[cursor] < expected - period * 0.30) ++cursor;
+        size_t best = onsets.size();
+        for (size_t i = cursor; i < onsets.size() && onsets[i] <= expected + period * 0.30; ++i) {
+            if (best == onsets.size() || std::abs(onsets[i] - expected) < std::abs(onsets[best] - expected)) best = i;
+        }
+        double next = expected;
+        if (best < onsets.size() && std::abs(onsets[best] - expected) <= period * 0.30) {
+            next = onsets[best];
+            cursor = best + 1;
+            period = std::clamp(0.7 * period + 0.3 * (next - time), 60.0 / 200, 1.0);
+        }
+        beats.last().tempo = 60 / (next - time);
+        time = next;
+    }
+    if (beats.size() > 1) beats.last().tempo = beats[beats.size() - 2].tempo;
     return beats;
 }
 
@@ -299,7 +378,7 @@ double correlation(const double chroma[12], const double profile[12], int rotati
     double numerator = 0.0, denomA = 0.0, denomB = 0.0;
     for (int i = 0; i < 12; ++i) {
         const double a = chroma[i] - meanA;
-        const double b = profile[(i + rotation) % 12] - meanB;
+        const double b = profile[(i - rotation + 12) % 12] - meanB;
         numerator += a * b;
         denomA += a * a;
         denomB += b * b;
@@ -310,39 +389,15 @@ double correlation(const double chroma[12], const double profile[12], int rotati
     return numerator / std::sqrt(denomA * denomB);
 }
 
-// Estimates the key from a chromagram of the first minutes of the track.
-QString detectKey(const std::vector<float>& samples) {
-    const size_t limit = std::min(samples.size(),
-            static_cast<size_t>(kChromaSeconds) * AudioAnalysisService::kSampleRate);
-    if (limit < static_cast<size_t>(kFftSize)) {
-        return {};
-    }
 
-    double chroma[12] = {};
-    for (size_t start = 0; start + kFftSize <= limit; start += kChromaHop) {
-        std::vector<std::complex<float>> window(kFftSize);
-        for (int i = 0; i < kFftSize; ++i) {
-            const double hann = 0.5 * (1.0 - std::cos(2.0 * M_PI * i / (kFftSize - 1)));
-            window[static_cast<size_t>(i)] =
-                    std::complex<float>(samples[start + i] * static_cast<float>(hann), 0.0F);
-        }
-        fft(window);
+} // namespace
 
-        for (int bin = 1; bin < kFftSize / 2; ++bin) {
-            const double frequency = static_cast<double>(bin)
-                    * AudioAnalysisService::kSampleRate / kFftSize;
-            if (frequency < 65.0 || frequency > 2000.0) {
-                continue;
-            }
-            const double midi = 69.0 + 12.0 * std::log2(frequency / 440.0);
-            const int pitch = static_cast<int>(std::round(midi)) % 12;
-            chroma[pitch] += std::abs(window[static_cast<size_t>(bin)]);
-        }
-    }
-
+QString AudioAnalysisService::keyFromChroma(const double chroma[12], double* confidence) {
+    if (confidence) *confidence = 0;
     double total = 0.0;
-    for (const double value : chroma) {
-        total += value;
+    for (int i = 0; i < 12; ++i) {
+        if (!std::isfinite(chroma[i]) || chroma[i] < 0) return {};
+        total += chroma[i];
     }
     if (total < 1e-9) {
         return {};
@@ -351,25 +406,28 @@ QString detectKey(const std::vector<float>& samples) {
     int bestRoot = 0;
     bool bestMajor = true;
     double bestScore = -1e30;
+    double secondScore = -1e30;
     for (int root = 0; root < 12; ++root) {
         const double majorScore = correlation(chroma, kMajorProfile, root);
         const double minorScore = correlation(chroma, kMinorProfile, root);
         if (majorScore > bestScore) {
+            secondScore = bestScore;
             bestScore = majorScore;
             bestRoot = root;
             bestMajor = true;
-        }
+        } else secondScore = std::max(secondScore, majorScore);
         if (minorScore > bestScore) {
+            secondScore = bestScore;
             bestScore = minorScore;
             bestRoot = root;
             bestMajor = false;
-        }
+        } else secondScore = std::max(secondScore, minorScore);
     }
+    // Relative separation of the best two hypotheses; not a probability.
+    if (confidence) *confidence = std::clamp((bestScore - secondScore) / 0.25, 0.0, 1.0);
+    if (bestScore <= 0) return {};
     return QString::fromLatin1(bestMajor ? kMajorCamelot[bestRoot] : kMinorCamelot[bestRoot]);
 }
-
-} // namespace
-
 bool AudioAnalysisService::ffmpegAvailable() {
     return !QStandardPaths::findExecutable(QStringLiteral("ffmpeg")).isEmpty();
 }
@@ -385,6 +443,7 @@ AnalysisResult AudioAnalysisService::analyze(const QString& filePath, const QAto
 
     result.duration = static_cast<double>(audio.count) / kSampleRate;
     normalizeEnvelope(audio.envelope);
+    normalizeEnvelope(audio.onsetEnvelope);
     // The tag is read once and reported back, so the caller can keep it even
     // after a migration lost the column: analysis restores it from the file.
     const double taggedBpm =
@@ -392,10 +451,13 @@ AnalysisResult AudioAnalysisService::analyze(const QString& filePath, const QAto
     const Tempo tempo = detectTempo(audio.envelope, useTaggedTempo ? taggedBpm : 0);
     result.bpm = tempo.detectedBpm;
     result.taggedBpm = taggedBpm;
-    result.beats = buildBeatGrid(tempo, result.duration);
+    const bool taggedGrid = useTaggedTempo && std::isfinite(taggedBpm)
+            && taggedBpm >= 1 && taggedBpm <= 655.35;
+    result.beats = taggedGrid ? buildBeatGrid(tempo, result.duration)
+                             : followBeats(audio.onsetEnvelope, audio.envelope, tempo, result.duration);
     result.peaks = buildWaveform(audio.peaks);
     if (cancel && cancel->loadRelaxed()) return result;
-    result.musicalKey = detectKey(audio.keySamples);
+    result.musicalKey = keyFromChroma(audio.chroma, &result.keyConfidence);
     result.ok = result.bpm > 0.0 && !result.peaks.isEmpty();
     return result;
 }

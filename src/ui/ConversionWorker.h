@@ -11,6 +11,7 @@ namespace ui {
 struct ConversionJob {
     QString source;
     QString target;
+    bool preserveResolution = true;
 };
 
 // Result of converting one file. It crosses a thread boundary, so it is a
@@ -31,9 +32,11 @@ struct ConversionOutcome {
 
 // ConversionWorker converts FLAC files to WAV off the GUI thread.
 //
-// The conversion is bit-exact: ffmpeg decodes the FLAC and re-encodes it as
+// Native FLAC conversion is bit-exact: ffmpeg decodes the FLAC and re-encodes it as
 // PCM with the original sample rate, channel count and bit depth, and the
 // decoded PCM of both files is hashed afterwards to prove nothing was lost.
+// The explicit compatibility profile may resample, downmix and reduce depth.
+// Lossy sources use float PCM in native mode; this does not restore lost data.
 // All Vorbis-comment tags and embedded pictures are written back into the WAV
 // with TagLib (ID3v2 / INFO chunks).
 class ConversionWorker : public QObject {

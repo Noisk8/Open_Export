@@ -15,6 +15,7 @@ struct AnalysisResult {
     QString error;
     double bpm = 0.0;       // the detector's estimate, never the tag
     double taggedBpm = 0.0; // TBPM/BPM/TEMPO from the file, 0 when absent
+    double keyConfidence = 0.0; // Relative score margin, not a probability.
     QString musicalKey; // Camelot notation, e.g. "8A"
     double duration = 0.0; // seconds
     QList<core::Beat> beats;

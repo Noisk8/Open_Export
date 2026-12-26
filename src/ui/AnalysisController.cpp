@@ -194,6 +194,7 @@ void AnalysisController::onResult(qint64 trackId, const audio::AnalysisResult& r
         if (m_source) track.bpmSource = *m_source;
         track.bpm = core::effectiveBpm(track);
         track.musicalKey = result.musicalKey;
+        track.keyConfidence = result.keyConfidence;
     }
     if (result.duration > 0.0) {
         track.duration = result.duration;

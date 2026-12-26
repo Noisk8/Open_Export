@@ -29,6 +29,7 @@ struct ConversionEntry {
 // thread) touches the model.
 class ConversionController : public QAbstractListModel {
     Q_OBJECT
+    Q_PROPERTY(bool preserveResolution READ preserveResolution WRITE setPreserveResolution NOTIFY preserveResolutionChanged)
     Q_PROPERTY(bool running READ running NOTIFY runningChanged)
     Q_PROPERTY(int progress READ progress NOTIFY progressChanged)
     Q_PROPERTY(QString statusText READ statusText NOTIFY statusTextChanged)
@@ -58,6 +59,12 @@ class ConversionController : public QAbstractListModel {
     QVariant data(const QModelIndex& index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
 
+    bool preserveResolution() const { return m_preserveResolution; }
+    void setPreserveResolution(bool value) {
+        if (m_running || value == m_preserveResolution) return;
+        m_preserveResolution = value;
+        emit preserveResolutionChanged();
+    }
     [[nodiscard]] bool running() const { return m_running; }
     [[nodiscard]] int progress() const { return m_progress; }
     [[nodiscard]] QString statusText() const { return m_statusText; }
@@ -74,6 +81,7 @@ class ConversionController : public QAbstractListModel {
     Q_INVOKABLE void cancel();
 
   signals:
+    void preserveResolutionChanged();
     void runningChanged();
     void progressChanged();
     void statusTextChanged();
@@ -98,6 +106,7 @@ class ConversionController : public QAbstractListModel {
     QPointer<ConversionWorker> m_worker;
     QAtomicInteger<bool> m_cancelRequested{false};
     QString m_outputDirectory;
+    bool m_preserveResolution = true;
     bool m_running = false;
     int m_progress = 0;
     QString m_statusText;

@@ -114,11 +114,18 @@ ApplicationWindow {
             }
             Text {
                 Layout.fillWidth: true
-                text: "WAV para cabina · PCM entero de 16 bits, 44,1 kHz, estéreo · verifica el audio y copia las etiquetas y la carátula"
+                text: converter.preserveResolution ? "Conservar resolución y canales · comprobar compatibilidad del reproductor" : "Compatibilidad: 44,1 kHz / 16 bits / estéreo · puede reducir resolución y mezclar canales"
                 color: design.textSecondary
                 font.pixelSize: design.fontCaption
                 wrapMode: Text.WordWrap
             }
+        }
+
+        CheckBox {
+            text: "Conservar resolución"
+            checked: converter.preserveResolution
+            enabled: !converter.running
+            onToggled: converter.preserveResolution = checked
         }
 
         // ---- Action bar ----------------------------------------------------

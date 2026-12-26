@@ -143,6 +143,7 @@ class TestDatabase : public QObject {
         t.channels = 2;
         t.bpm = 128.5;
         t.musicalKey = QStringLiteral("8A");
+        t.keyConfidence = 0.72;
 
         const qint64 id = repo.insertTrack(t);
         QVERIFY(id > 0);
@@ -154,6 +155,11 @@ class TestDatabase : public QObject {
         QCOMPARE(tracks[0].artist, QStringLiteral("Artist A"));
         QCOMPARE(tracks[0].bpm, 128.5);
         QCOMPARE(tracks[0].musicalKey, QStringLiteral("8A"));
+        QCOMPARE(tracks[0].keyConfidence, 0.72);
+        t.id = id;
+        t.keyConfidence = 0.25;
+        QVERIFY(repo.updateTrack(t));
+        QCOMPARE(repo.allTracks().first().keyConfidence, 0.25);
         QCOMPARE(tracks[0].duration, 301.5);
         QVERIFY(repo.existsByHash(QStringLiteral("abc123")));
         QVERIFY(repo.existsByPath(QStringLiteral("/music/a.mp3")));
@@ -299,7 +305,7 @@ class TestDatabase : public QObject {
             QVERIFY(drop.exec(QStringLiteral("ALTER TABLE tracks DROP COLUMN bpm_source")));
             QVERIFY(drop.exec(QStringLiteral("ALTER TABLE tracks DROP COLUMN bpm_detected")));
             QVERIFY(drop.exec(QStringLiteral("ALTER TABLE tracks DROP COLUMN bpm_tagged")));
-            QVERIFY(drop.exec(QStringLiteral("DELETE FROM schema_version WHERE version=5")));
+            QVERIFY(drop.exec(QStringLiteral("DELETE FROM schema_version WHERE version>=5")));
         }
 
         library::DatabaseManager reopened(path);
