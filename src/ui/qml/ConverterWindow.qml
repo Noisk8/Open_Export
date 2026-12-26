@@ -16,28 +16,29 @@ ApplicationWindow {
     minimumWidth: 620
     minimumHeight: 420
     title: "Convertir FLAC / OGG → WAV"
-    color: "#101114"
+    color: design.bg
     visible: false
-    palette.window: "#191B20"
-    palette.windowText: "#FFFFFF"
-    palette.base: "#101114"
-    palette.text: "#FFFFFF"
-    palette.placeholderText: "#9CA3AF"
-    palette.button: "#24272E"
-    palette.buttonText: "#FFFFFF"
+    palette.window: design.panel
+    palette.windowText: design.textPrimary
+    palette.base: design.bg
+    palette.text: design.textPrimary
+    palette.placeholderText: design.textSecondary
+    palette.button: design.surface
+    palette.buttonText: design.textPrimary
 
     // Palette shared with Main.qml.
     header: WindowControls { targetWindow: converterWindow }
 
-    readonly property color bg: "#101114"
-    readonly property color panel: "#191B20"
-    readonly property color raised: "#24272E"
-    readonly property color border: "#2B2E35"
-    readonly property color textPrimary: "#FFFFFF"
-    readonly property color textSecondary: "#9CA3AF"
-    readonly property color accent: "#EF4444"
-    readonly property color success: "#22C55E"
-    readonly property color warning: "#F59E0B"
+    property var design
+    readonly property color bg: design.bg
+    readonly property color panel: design.panel
+    readonly property color raised: design.surface
+    readonly property color border: design.border
+    readonly property color textPrimary: design.textPrimary
+    readonly property color textSecondary: design.textSecondary
+    readonly property color accent: design.accent
+    readonly property color success: design.success
+    readonly property color warning: design.warning
 
     function statusLabel(s) {
         switch (s) {
@@ -50,9 +51,9 @@ ApplicationWindow {
 
     function statusColor(s) {
         switch (s) {
-        case 1: return converterWindow.warning
-        case 2: return converterWindow.success
-        case 3: return converterWindow.accent
+        case 1: return design.warning
+        case 2: return design.success
+        case 3: return design.accent
         default: return "#6B7280"
         }
     }
@@ -91,7 +92,7 @@ ApplicationWindow {
             anchors.fill: parent
             visible: false
             color: "transparent"
-            border.color: converterWindow.accent
+            border.color: design.accent
             border.width: 2
         }
     }
@@ -107,15 +108,15 @@ ApplicationWindow {
             spacing: 4
             Text {
                 text: "CONVERTIDOR FLAC / OGG → WAV"
-                color: converterWindow.textPrimary
-                font.pixelSize: 16
+                color: design.textPrimary
+                font.pixelSize: design.fontHeading
                 font.bold: true
             }
             Text {
                 Layout.fillWidth: true
                 text: "WAV para cabina · PCM entero de 16 bits, 44,1 kHz, estéreo · verifica el audio y copia las etiquetas y la carátula"
-                color: converterWindow.textSecondary
-                font.pixelSize: 11
+                color: design.textSecondary
+                font.pixelSize: design.fontCaption
                 wrapMode: Text.WordWrap
             }
         }
@@ -123,7 +124,7 @@ ApplicationWindow {
         // ---- Action bar ----------------------------------------------------
         RowLayout {
             Layout.fillWidth: true
-            spacing: 8
+            spacing: design.space8
             OdeButton { text: "Añadir audio…"; enabled: !converter.running; onClicked: flacDialog.open() }
             OdeButton { text: "Añadir carpeta…"; enabled: !converter.running; onClicked: folderDialog.open() }
             OdeButton { text: "Carpeta de destino…"; enabled: !converter.running; onClicked: outputDialog.open() }
@@ -146,8 +147,8 @@ ApplicationWindow {
         Text {
             Layout.fillWidth: true
             text: "Carpeta de destino: " + (converter.outputDirectory || "—")
-            color: converterWindow.textSecondary
-            font.pixelSize: 11
+            color: design.textSecondary
+            font.pixelSize: design.fontCaption
             elide: Text.ElideMiddle
         }
 
@@ -159,25 +160,25 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 4
                 radius: 2
-                color: converterWindow.border
+                color: design.border
                 Rectangle {
                     width: parent.width * converter.progress / 100
                     height: parent.height
                     radius: 2
-                    color: converterWindow.accent
+                    color: design.accent
                 }
             }
             Text {
                 text: converter.completedCount + " / " + converter.count
-                color: converterWindow.textSecondary
-                font.pixelSize: 11
+                color: design.textSecondary
+                font.pixelSize: design.fontCaption
             }
         }
         Text {
             Layout.fillWidth: true
             text: converter.statusText
-            color: converterWindow.textSecondary
-            font.pixelSize: 11
+            color: design.textSecondary
+            font.pixelSize: design.fontCaption
             wrapMode: Text.WordWrap
             elide: Text.ElideRight
         }
@@ -187,8 +188,8 @@ ApplicationWindow {
             Layout.fillWidth: true
             Layout.fillHeight: true
             radius: 6
-            color: converterWindow.panel
-            border.color: converterWindow.border
+            color: design.panel
+            border.color: design.border
             border.width: 1
             clip: true
 
@@ -199,35 +200,33 @@ ApplicationWindow {
                 clip: true
                 model: converter
                 visible: converter.count > 0
-                spacing: 4
+                spacing: design.space8
 
                 delegate: Rectangle {
                     width: listView.width
                     height: 56
-                    radius: 5
-                    color: converterWindow.raised
-                    border.color: converterWindow.border
-                    border.width: 1
+                    radius: 10
+                    color: design.surface
+                    border.color: design.border
+                    border.width: design.borderWidth
 
                     RowLayout {
                         anchors.fill: parent
                         anchors.leftMargin: 12
                         anchors.rightMargin: 8
-                        spacing: 10
+                        spacing: 12
 
-                        // Status badge: 0 gris, 1 warning, 2 success, 3 accent.
+                        // Status badge: filled pill with status color.
                         Rectangle {
                             Layout.preferredWidth: 92
                             Layout.preferredHeight: 22
                             radius: 11
-                            color: "transparent"
-                            border.color: converterWindow.statusColor(model.status)
-                            border.width: 1
+                            color: converterWindow.statusColor(model.status)
                             Text {
                                 anchors.centerIn: parent
                                 text: model.progressLabel || converterWindow.statusLabel(model.status)
-                                color: converterWindow.statusColor(model.status)
-                                font.pixelSize: 10
+                                color: "#FFFFFF"
+                                font.pixelSize: design.fontSmall
                                 font.bold: true
                                 horizontalAlignment: Text.AlignHCenter
                                 elide: Text.ElideRight
@@ -240,16 +239,16 @@ ApplicationWindow {
                             Text {
                                 Layout.fillWidth: true
                                 text: model.fileName
-                                color: converterWindow.textPrimary
-                                font.pixelSize: 12
+                                color: design.textPrimary
+                                font.pixelSize: 13
                                 font.bold: true
                                 elide: Text.ElideRight
                             }
                             Text {
                                 Layout.fillWidth: true
                                 text: model.message || ""
-                                color: converterWindow.textSecondary
-                                font.pixelSize: 10
+                                color: design.textSecondary
+                                font.pixelSize: design.fontSmall
                                 elide: Text.ElideRight
                             }
                         }
@@ -258,20 +257,21 @@ ApplicationWindow {
                             spacing: 2
                             Text {
                                 text: model.sampleRate / 1000 + " kHz · " + model.bitDepth + " bit · " + model.channels + " ch · " + model.tagCount + " tags"
-                                color: converterWindow.textSecondary
-                                font.pixelSize: 10
+                                color: design.textSecondary
+                                font.pixelSize: design.fontSmall
                                 horizontalAlignment: Text.AlignRight
                             }
                             Text {
                                 text: model.status === 2 ? "PCM verificado" : ""
-                                color: converterWindow.success
-                                font.pixelSize: 10
+                                color: design.success
+                                font.pixelSize: design.fontSmall
                                 horizontalAlignment: Text.AlignRight
                             }
                         }
 
                         OdeButton {
                             Layout.preferredWidth: 30
+                            Layout.preferredHeight: 24
                             text: "✕"
                             onClicked: converter.removeAt(index)
                         }
@@ -282,27 +282,27 @@ ApplicationWindow {
             Column {
                 anchors.centerIn: parent
                 visible: converter.count === 0
-                spacing: 10
+                spacing: design.space16
                 width: Math.min(420, parent.width - 40)
 
                 Rectangle {
                     anchors.horizontalCenter: parent.horizontalCenter
                     width: 64; height: 64; radius: 32
-                    color: converterWindow.raised
-                    border.color: converterWindow.accent
+                    color: design.surface
+                    border.color: design.accent
                     border.width: 2
                     Text {
                         anchors.centerIn: parent
                         text: "↓"
-                        color: converterWindow.accent
+                        color: design.accent
                         font.pixelSize: 30
                     }
                 }
                 Text {
                     width: parent.width
                     text: "Arrastra archivos FLAC u OGG aquí o pulsa «Añadir audio…»"
-                    color: converterWindow.textSecondary
-                    font.pixelSize: 13
+                    color: design.textSecondary
+                    font.pixelSize: design.fontBody
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.WordWrap
                 }

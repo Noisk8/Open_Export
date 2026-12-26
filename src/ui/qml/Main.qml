@@ -12,30 +12,73 @@ ApplicationWindow {
     minimumWidth: 1000
     minimumHeight: 700
     title: qsTr("Open Deck Export")
-    color: "#101114"
-    palette.window: "#191B20"
-    palette.windowText: "#FFFFFF"
-    palette.base: "#101114"
-    palette.text: "#FFFFFF"
-    palette.placeholderText: "#9CA3AF"
-    palette.button: "#24272E"
-    palette.buttonText: "#FFFFFF"
-    palette.highlight: "#EF4444"
-    palette.highlightedText: "#FFFFFF"
+    color: design.bg
+    palette.window: design.panel
+    palette.windowText: design.textPrimary
+    palette.base: design.bg
+    palette.text: design.textPrimary
+    palette.placeholderText: design.textSecondary
+    palette.button: design.surface
+    palette.buttonText: design.textPrimary
+    palette.highlight: design.accent
+    palette.highlightedText: design.textPrimary
 
     PreviewPlayer { id: preview }
 
     header: WindowControls { targetWindow: window }
 
-    readonly property color bg: "#101114"
-    readonly property color panel: "#191B20"
-    readonly property color raised: "#24272E"
-    readonly property color border: "#2B2E35"
-    readonly property color textPrimary: "#FFFFFF"
-    readonly property color textSecondary: "#9CA3AF"
-    readonly property color accent: "#EF4444"
-    readonly property color success: "#22C55E"
-    readonly property color warning: "#F59E0B"
+    QtObject {
+        id: design
+
+        // ---- Colors ----
+        readonly property color bg: "#101114"
+        readonly property color panel: "#191B20"
+        readonly property color surface: "#24272E"
+        readonly property color border: "#2B2E35"
+        readonly property color textPrimary: "#FFFFFF"
+        readonly property color textSecondary: "#9CA3AF"
+        readonly property color accent: "#EF4444"
+        readonly property color success: "#22C55E"
+        readonly property color warning: "#F59E0B"
+        readonly property color error: "#EF4444"
+
+        // ---- Spacing (8px grid) ----
+        readonly property int space8: 8
+        readonly property int space16: 16
+        readonly property int space24: 24
+        readonly property int space32: 32
+        readonly property int space48: 48
+
+        // Component metrics
+        readonly property int listItemHeight: 44
+        readonly property int buttonHeight: 44
+        readonly property int buttonRadius: 10
+
+        // ---- Shell metrics (S2) ----
+        readonly property int railWidth: 220
+        readonly property int railMinWidth: 160
+        readonly property int railMaxWidth: 340
+        readonly property int surfaceRadius: 14
+        readonly property int chipRadius: 8
+        readonly property int borderWidth: 1
+
+        // ---- Typography (pixelSize scale) ----
+        readonly property int fontDisplay: 22
+        readonly property int fontHeading: 15
+        readonly property int fontBody: 13
+        readonly property int fontCaption: 11
+        readonly property int fontSmall: 10
+    }
+
+    readonly property color bg: design.bg
+    readonly property color panel: design.panel
+    readonly property color raised: design.surface
+    readonly property color border: design.border
+    readonly property color textPrimary: design.textPrimary
+    readonly property color textSecondary: design.textSecondary
+    readonly property color accent: design.accent
+    readonly property color success: design.success
+    readonly property color warning: design.warning
     property var missingTracksModel: []
     property int trackToRelocate: 0
 
@@ -112,7 +155,8 @@ ApplicationWindow {
         property bool missing: false
         Layout.fillWidth: true
         Layout.minimumWidth: 120
-        Layout.preferredHeight: 28
+        Layout.preferredHeight: cells.header ? 28 : design.listItemHeight
+        Layout.fillHeight: !cells.header
         readonly property real total: window.visibleColumns.reduce((sum, key) => sum + tableSettings.weights[key], 0)
         Repeater {
             id: cellItems
@@ -124,7 +168,26 @@ ApplicationWindow {
                 required property int index
                 width: cells.width * tableSettings.weights[modelData] / cells.total
                 height: cells.height
+                Rectangle {
+                    visible: !cells.header && cell.modelData === "status"
+                    anchors.centerIn: parent
+                    width: 64
+                    height: 20
+                    radius: 10
+                    color: cells.analysisStatus === 2 ? design.success
+                        : cells.analysisStatus === 3 ? design.accent
+                        : cells.analysisStatus === 1 ? design.warning
+                        : "#3B4048"
+                    Text {
+                        anchors.centerIn: parent
+                        text: cells.values[cell.modelData]
+                        color: "#FFFFFF"
+                        font.pixelSize: 10
+                        font.bold: true
+                    }
+                }
                 Text {
+                    visible: cells.header || cell.modelData !== "status"
                     anchors.fill: parent
                     anchors.rightMargin: 5
                     verticalAlignment: Text.AlignVCenter
@@ -135,8 +198,6 @@ ApplicationWindow {
                     font.bold: cells.header
                     color: cells.header ? window.textSecondary
                         : cell.modelData === "bpm" || (cell.modelData === "title" && cells.missing) ? window.accent
-                        : cell.modelData === "status" && cells.analysisStatus === 2 ? window.success
-                        : cell.modelData === "status" && cells.analysisStatus === 3 ? window.accent
                         : cell.modelData === "title" ? window.textPrimary : window.textSecondary
                 }
                 MouseArea {
@@ -223,64 +284,231 @@ ApplicationWindow {
         exportStatus.color = ok ? window.success : window.accent
     }
 
-    Dialog {
+    Popup {
         id: removeTracksDialog
         anchors.centerIn: Overlay.overlay
-        width: Math.min(420, window.width - 32)
+        width: Math.min(460, window.width - 48)
         modal: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         property bool missingOnly: false
-        title: missingOnly ? "Quitar pistas sin archivo" : "Eliminar de la biblioteca"
-        standardButtons: Dialog.Ok | Dialog.Cancel
         property var trackIds: []
-        onOpened: standardButton(Dialog.Ok).text = "Quitar pistas"
-        contentItem: Label {
-            text: removeTracksDialog.missingOnly ? "Se quitarán hasta " + removeTracksDialog.trackIds.length
-                + " pistas de la biblioteca y de sus listas, incluidos sus cues y análisis. "
-                + "Los archivos de audio se conservan. Si la música está en un disco desconectado, conéctalo primero."
-                : (removeTracksDialog.trackIds.length === 1
-                    ? "Se eliminará «" + library.trackTitle(removeTracksDialog.trackIds[0]) + "»"
-                    : "Se eliminarán " + removeTracksDialog.trackIds.length + " canciones")
-                    + " de la biblioteca y de todas sus listas, incluidos sus cues y análisis. Los archivos de audio se conservan."
-            wrapMode: Text.WordWrap
-            color: window.textPrimary
-        }
-        onAccepted: {
-            const n = missingOnly ? library.removeMissing(trackIds) : library.removeTracks(trackIds)
-            if (n >= 0 && !missingOnly) tracks.clearSelection()
-            window.setStatus(n < 0 ? "No se pudieron quitar las pistas"
-                : n === 0 ? "Las pistas ya están disponibles o se quitaron anteriormente"
-                : ("Pistas quitadas de la biblioteca: " + n), n >= 0)
-            missingNoticeTimer.restart()
+
+        background: Rectangle {
+            color: design.surface
+            border.color: design.border
+            border.width: design.borderWidth
+            radius: design.surfaceRadius
+            Behavior on opacity { NumberAnimation { duration: 150 } }
+
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: design.space24
+                spacing: design.space16
+
+                Text {
+                    Layout.fillWidth: true
+                    text: removeTracksDialog.missingOnly ? "Quitar pistas sin archivo" : "Eliminar de la biblioteca"
+                    color: window.textPrimary
+                    font.pixelSize: design.fontHeading
+                    font.bold: true
+                    wrapMode: Text.WordWrap
+                }
+
+                Label {
+                    Layout.fillWidth: true
+                    text: removeTracksDialog.missingOnly ? "Se quitarán hasta " + removeTracksDialog.trackIds.length
+                        + " pistas de la biblioteca y de sus listas, incluidos sus cues y análisis. "
+                        + "Los archivos de audio se conservan. Si la música está en un disco desconectado, conéctalo primero."
+                        : (removeTracksDialog.trackIds.length === 1
+                            ? "Se eliminará «" + library.trackTitle(removeTracksDialog.trackIds[0]) + "»"
+                            : "Se eliminarán " + removeTracksDialog.trackIds.length + " canciones")
+                            + " de la biblioteca y de todas sus listas, incluidos sus cues y análisis. Los archivos de audio se conservan."
+                    wrapMode: Text.WordWrap
+                    color: window.textSecondary
+                    font.pixelSize: design.fontBody
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: design.space8
+                    Item { Layout.fillWidth: true }
+                    OdeButton {
+                        text: "Cancelar"
+                        onClicked: removeTracksDialog.close()
+                    }
+                    OdeButton {
+                        primary: true
+                        text: "Quitar pistas"
+                        onClicked: {
+                            const n = removeTracksDialog.missingOnly
+                                ? library.removeMissing(removeTracksDialog.trackIds)
+                                : library.removeTracks(removeTracksDialog.trackIds)
+                            if (n >= 0 && !removeTracksDialog.missingOnly) tracks.clearSelection()
+                            window.setStatus(n < 0 ? "No se pudieron quitar las pistas"
+                                : n === 0 ? "Las pistas ya están disponibles o se quitaron anteriormente"
+                                : ("Pistas quitadas de la biblioteca: " + n), n >= 0)
+                            missingNoticeTimer.restart()
+                            removeTracksDialog.close()
+                        }
+                    }
+                }
+            }
         }
     }
 
-    Dialog {
+    Popup {
         id: reanalyzeConfirmDialog
         anchors.centerIn: Overlay.overlay
-        width: Math.min(460, window.width - 32)
+        width: Math.min(520, window.width - 48)
         modal: true
-        title: "Reanalizar toda la biblioteca"
-        standardButtons: Dialog.Ok | Dialog.Cancel
-        onOpened: standardButton(Dialog.Ok).text = "Reanalizar todo"
-        contentItem: Label {
-            text: "Esto volverá a analizar todas las pistas de la biblioteca, "
-                + "incluidas las que ya tienen análisis. Se recalculará el BPM desde el audio, ignorando la etiqueta. Se actualizarán "
-                + "la tonalidad, el beat grid y la waveform. Puede tardar varios minutos "
-                + "si hay mucha música."
-            wrapMode: Text.WordWrap
-            color: window.textPrimary
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+        background: Rectangle {
+            color: design.surface
+            border.color: design.border
+            border.width: design.borderWidth
+            radius: design.surfaceRadius
+            Behavior on opacity { NumberAnimation { duration: 150 } }
+
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: design.space24
+                spacing: design.space16
+
+                Text {
+                    Layout.fillWidth: true
+                    text: "Reanalizar toda la biblioteca"
+                    color: window.textPrimary
+                    font.pixelSize: design.fontHeading
+                    font.bold: true
+                    wrapMode: Text.WordWrap
+                }
+
+                Label {
+                    Layout.fillWidth: true
+                    text: "Esto volverá a analizar todas las pistas de la biblioteca, "
+                        + "incluidas las que ya tienen análisis. Se recalculará el BPM desde el audio, ignorando la etiqueta. Se actualizarán "
+                        + "la tonalidad, el beat grid y la waveform. Puede tardar varios minutos si hay mucha música."
+                    wrapMode: Text.WordWrap
+                    color: window.textSecondary
+                    font.pixelSize: design.fontBody
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: design.space8
+                    Item { Layout.fillWidth: true }
+                    OdeButton {
+                        text: "Cancelar"
+                        onClicked: reanalyzeConfirmDialog.close()
+                    }
+                    OdeButton {
+                        primary: true
+                        text: "Reanalizar todo"
+                        onClicked: {
+                            analysis.reanalyzeAll()
+                            reanalyzeConfirmDialog.close()
+                        }
+                    }
+                }
+            }
         }
-        onAccepted: analysis.reanalyzeAll()
     }
 
-    Dialog {
+    Popup {
         id: missingTracksDialog
         anchors.centerIn: Overlay.overlay
-        width: Math.min(640, window.width - 32)
-        height: Math.min(420, window.height - 32)
+        width: Math.min(680, window.width - 48)
+        height: Math.min(460, window.height - 48)
         modal: true
-        title: "Pistas sin archivo"
-        standardButtons: Dialog.Ok
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+        background: Rectangle {
+            color: design.surface
+            border.color: design.border
+            border.width: design.borderWidth
+            radius: design.surfaceRadius
+            Behavior on opacity { NumberAnimation { duration: 150 } }
+
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: design.space24
+                spacing: design.space16
+
+                Text {
+                    Layout.fillWidth: true
+                    text: "Pistas sin archivo"
+                    color: window.textPrimary
+                    font.pixelSize: design.fontHeading
+                    font.bold: true
+                    wrapMode: Text.WordWrap
+                }
+
+                Label {
+                    Layout.fillWidth: true
+                    text: "Selecciona cada pista y busca su archivo en el disco. Los archivos de audio no se modifican; solo se actualiza la ruta guardada en la biblioteca."
+                    wrapMode: Text.WordWrap
+                    color: window.textSecondary
+                    font.pixelSize: design.fontCaption
+                }
+
+                ListView {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    model: missingTracksModel
+                    delegate: Rectangle {
+                        width: ListView.view.width
+                        height: design.listItemHeight
+                        color: design.surface
+                        radius: design.chipRadius
+                        border.color: design.border
+                        border.width: design.borderWidth
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 12
+                            anchors.rightMargin: 12
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 12
+                            Text {
+                                text: model.title
+                                color: window.textPrimary
+                                font.pixelSize: design.fontBody
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
+                            }
+                            Text {
+                                text: model.artist
+                                color: window.textSecondary
+                                font.pixelSize: design.fontSmall
+                                elide: Text.ElideRight
+                                Layout.preferredWidth: 150
+                            }
+                            OdeButton {
+                                Layout.preferredWidth: 110
+                                Layout.preferredHeight: 28
+                                text: "Buscar archivo…"
+                                onClicked: {
+                                    trackToRelocate = model.id
+                                    relocateFileDialog.open()
+                                }
+                            }
+                        }
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: design.space8
+                    Item { Layout.fillWidth: true }
+                    OdeButton {
+                        primary: true
+                        text: "Listo"
+                        onClicked: missingTracksDialog.close()
+                    }
+                }
+            }
+        }
+
         onOpened: {
             const ids = library.missingTrackIds()
             missingTracksModel = ids.map(id => ({
@@ -290,57 +518,6 @@ ApplicationWindow {
                 path: library.trackExpectedPath(id)
             }))
         }
-        contentItem: ColumnLayout {
-            Layout.fillWidth: true
-            spacing: 8
-            Label {
-                Layout.fillWidth: true
-                text: "Selecciona cada pista y busca su archivo en el disco. Los archivos de audio no se modifican; solo se actualiza la ruta guardada en la biblioteca."
-                wrapMode: Text.WordWrap
-                color: window.textSecondary
-                font.pixelSize: 11
-            }
-            ListView {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                model: missingTracksModel
-                delegate: Rectangle {
-                    width: ListView.view.width
-                    height: 56
-                    color: index % 2 === 0 ? window.panel : window.bg
-                    RowLayout {
-                        anchors.fill: parent
-                        anchors.leftMargin: 8
-                        anchors.rightMargin: 8
-                        spacing: 8
-                        Text {
-                            text: model.title
-                            color: window.textPrimary
-                            font.pixelSize: 13
-                            elide: Text.ElideRight
-                            Layout.fillWidth: true
-                        }
-                        Text {
-                            text: model.artist
-                            color: window.textSecondary
-                            font.pixelSize: 12
-                            elide: Text.ElideRight
-                            Layout.preferredWidth: 150
-                        }
-                        OdeButton {
-                            Layout.preferredWidth: 100
-                            Layout.preferredHeight: 28
-                            text: "Buscar archivo…"
-                            onClicked: {
-                                trackToRelocate = model.id
-                                relocateFileDialog.open()
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        onAccepted: missingTracksDialog.close()
     }
 
     FileDialog {
@@ -373,56 +550,167 @@ ApplicationWindow {
     function analyzeAndExport(destination) {
         openExportConfirmation(destination, true)
     }
-    Dialog {
+    Popup {
         id: exportConfirm
         anchors.centerIn: Overlay.overlay
-        width: Math.min(600, window.width - 40)
+        width: Math.min(700, window.width - 48)
         modal: true
-        title: "Revisar exportación"
-        standardButtons: Dialog.Ok | Dialog.Cancel
-        onOpened: standardButton(Dialog.Ok).enabled = window.exportPreview.tracks > window.exportPreview.missing
-                && (window.exportPreview.needsWav || 0) === 0 && !window.exportPreview.extensionError
-        onRejected: window.analyzeBeforeExport = false
-        onAccepted: {
-            if (window.analyzeBeforeExport) {
-                window.waitingForAnalysis = true
-                analysis.analyzeTracks(exporter.selectedTrackIds(), exporter.useWavForFlac)
-            } else exporter.exportTo(window.pendingExportPath)
-            window.analyzeBeforeExport = false
-        }
-        ColumnLayout {
-            ScrollView {
-                Layout.fillWidth: true
-                Layout.preferredHeight: Math.min(window.height * 0.55, previewLabel.implicitHeight)
-                contentWidth: availableWidth
-                Label {
-                    id: previewLabel
-                    width: exportConfirm.availableWidth - 16
-            wrapMode: Text.Wrap
-            text: "Destino: " + (window.exportPreview.destination || "")
-                + "\n" + (window.exportPreview.playlists || 0) + " listas · " + (window.exportPreview.tracks || 0) + " pistas únicas"
-                + "\nAudio: " + ((window.exportPreview.audioBytes || 0) / 1048576).toFixed(1) + " MiB (más bases, análisis y temporales)"
-                + "\nEspacio disponible: " + (window.exportPreview.availableBytes >= 0 ? (window.exportPreview.availableBytes / 1048576).toFixed(1) + " MiB" : "desconocido")
-                + ((window.exportPreview.needsWav || 0) > 0
-                    ? "\nPistas pendientes de conversión: " + window.exportPreview.pendingWav.join("\n")
-                    : "\nArchivos ausentes que se omitirán: " + (window.exportPreview.missing || 0))
-                + (window.exportPreview.extensionError ? "\n" + window.exportPreview.extensionError : "")
-                + ((window.exportPreview.tags || 0) + (window.exportPreview.banks || 0) > 0
-                    ? "\nMy Tags: " + (window.exportPreview.tags || 0)
-                        + " · Bancos: " + (window.exportPreview.banks || 0) : "")
-                + "\nLa biblioteca del destino se reemplaza por esta selección. No se fusiona con otras listas del USB."
-                + (window.exportPreview.availableBytes >= 0 && window.exportPreview.audioBytes > window.exportPreview.availableBytes
-                    ? "\nEl audio supera el espacio libre; revisa el destino (una exportación incremental puede reutilizar archivos)." : "")
-        }
-            }
-            OdeButton {
-                visible: (window.exportPreview.needsWav || 0) > 0
-                text: "Convertir pistas pendientes…"
-                enabled: !converter.running
-                onClicked: {
-                    converter.addPaths(window.exportPreview.pendingWav)
-                    exportConfirm.close()
-                    converterWindow.show()
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+        background: Rectangle {
+            color: design.surface
+            border.color: design.border
+            border.width: design.borderWidth
+            radius: design.surfaceRadius
+            Behavior on opacity { NumberAnimation { duration: 150 } }
+
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: design.space24
+                spacing: design.space16
+
+                Text {
+                    Layout.fillWidth: true
+                    text: "Revisar exportación"
+                    color: window.textPrimary
+                    font.pixelSize: design.fontHeading
+                    font.bold: true
+                    wrapMode: Text.WordWrap
+                }
+
+                // Preview grouped into labeled sections instead of one text block.
+                ScrollView {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    Item {
+                        clip: true
+                        width: exportConfirm.width - design.space48
+                        height: Math.min(window.height * 0.45, previewColumn.implicitHeight || 300)
+                        ColumnLayout {
+                            id: previewColumn
+                            spacing: 12
+                            width: exportConfirm.width - design.space48
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: design.space8
+                                Text { text: "Destino"; color: window.textSecondary; font.pixelSize: design.fontCaption; font.bold: true }
+                                Text { text: window.exportPreview.destination || "—"; color: window.textPrimary; font.pixelSize: design.fontBody; elide: Text.ElideRight; Layout.fillWidth: true }
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: design.space8
+                                Text { text: "Listas"; color: window.textSecondary; font.pixelSize: design.fontCaption; font.bold: true }
+                                Text { text: (window.exportPreview.playlists || 0) + " listas · " + (window.exportPreview.tracks || 0) + " pistas únicas"; color: window.textPrimary; font.pixelSize: design.fontBody; Layout.fillWidth: true }
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: design.space8
+                                Text { text: "Audio"; color: window.textSecondary; font.pixelSize: design.fontCaption; font.bold: true }
+                                Text { text: ((window.exportPreview.audioBytes || 0) / 1048576).toFixed(1) + " MiB"; color: window.textPrimary; font.pixelSize: design.fontBody; Layout.fillWidth: true }
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: design.space8
+                                Text { text: "Espacio disponible"; color: window.textSecondary; font.pixelSize: design.fontCaption; font.bold: true }
+                                Text { text: (window.exportPreview.availableBytes >= 0 ? (window.exportPreview.availableBytes / 1048576).toFixed(1) + " MiB" : "desconocido"); color: window.textPrimary; font.pixelSize: design.fontBody; Layout.fillWidth: true }
+                            }
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 1
+                                color: design.border
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: design.space8
+                                Text { text: "Estado"; color: window.textSecondary; font.pixelSize: design.fontCaption; font.bold: true }
+                                Text {
+                                    color: window.exportPreview.extensionError || (window.exportPreview.availableBytes >= 0 && window.exportPreview.audioBytes > window.exportPreview.availableBytes) ? window.warning : window.success
+                                    font.pixelSize: design.fontBody
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    text: (window.exportPreview.needsWav || 0) > 0
+                                        ? "Pendientes de conversión: " + window.exportPreview.pendingWav.join(", ")
+                                        : (window.exportPreview.missing || 0) > 0
+                                        ? "Archivos ausentes que se omitirán: " + window.exportPreview.missing
+                                        : (window.exportPreview.extensionError ? window.exportPreview.extensionError : "Listo para exportar")
+                                }
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: design.space8
+                                Text { text: "My Tags / Bancos"; color: window.textSecondary; font.pixelSize: design.fontCaption; font.bold: true }
+                                Text {
+                                    text: ((window.exportPreview.tags || 0) + (window.exportPreview.banks || 0) > 0
+                                        ? "My Tags: " + (window.exportPreview.tags || 0) + " · Bancos: " + (window.exportPreview.banks || 0)
+                                        : "—")
+                                    color: window.textPrimary
+                                    font.pixelSize: design.fontBody
+                                    Layout.fillWidth: true
+                                }
+                            }
+
+                            Label {
+                                Layout.fillWidth: true
+                                text: "La biblioteca del destino se reemplaza por esta selección. No se fusiona con otras listas del USB."
+                                wrapMode: Text.WordWrap
+                                color: window.textSecondary
+                                font.pixelSize: design.fontCaption
+                            }
+
+                            Label {
+                                visible: window.exportPreview.availableBytes >= 0 && window.exportPreview.audioBytes > window.exportPreview.availableBytes
+                                Layout.fillWidth: true
+                                text: "El audio supera el espacio libre; revisa el destino (una exportación incremental puede reutilizar archivos)."
+                                wrapMode: Text.WordWrap
+                                color: window.warning
+                                font.pixelSize: design.fontCaption
+                            }
+                        }
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: design.space8
+                    Item { Layout.fillWidth: true }
+                    OdeButton {
+                        visible: (window.exportPreview.needsWav || 0) > 0
+                        text: "Convertir pistas pendientes…"
+                        enabled: !converter.running
+                        onClicked: {
+                            converter.addPaths(window.exportPreview.pendingWav)
+                            exportConfirm.close()
+                            converterWindow.show()
+                        }
+                    }
+                    OdeButton {
+                        text: "Cancelar"
+                        onClicked: {
+                            window.analyzeBeforeExport = false
+                            exportConfirm.close()
+                        }
+                    }
+                    OdeButton {
+                        primary: true
+                        text: "Exportar"
+                        enabled: window.exportPreview.tracks > window.exportPreview.missing
+                            && (window.exportPreview.needsWav || 0) === 0 && !window.exportPreview.extensionError
+                        onClicked: {
+                            if (window.analyzeBeforeExport) {
+                                window.waitingForAnalysis = true
+                                analysis.analyzeTracks(exporter.selectedTrackIds(), exporter.useWavForFlac)
+                            } else exporter.exportTo(window.pendingExportPath)
+                            window.analyzeBeforeExport = false
+                            exportConfirm.close()
+                        }
+                    }
                 }
             }
         }
@@ -476,28 +764,29 @@ ApplicationWindow {
             }
         }
         background: Rectangle {
-            radius: 8
-            color: window.panel
-            border.color: window.border
-            border.width: 1
+            color: design.surface
+            border.color: design.border
+            border.width: design.borderWidth
+            radius: design.surfaceRadius
+            Behavior on opacity { NumberAnimation { duration: 150 } }
         }
 
         ColumnLayout {
             anchors.fill: parent
-            anchors.margins: 18
-            spacing: 10
+            anchors.margins: design.space24
+            spacing: design.space16
 
             RowLayout {
                 Layout.fillWidth: true
                 Text {
                     text: "MEMORIAS USB DETECTADAS"
                     color: window.textPrimary
-                    font.pixelSize: 14
+                    font.pixelSize: design.fontHeading
                     font.bold: true
                     Layout.fillWidth: true
                 }
                 OdeButton {
-                    Layout.preferredHeight: 34
+                    Layout.preferredHeight: design.buttonHeight
                     text: "Actualizar"
                     onClicked: devices.refresh()
                 }
@@ -532,21 +821,21 @@ ApplicationWindow {
             Rectangle {
                 Layout.fillWidth: true
                 visible: analysis.pendingCount > 0
-                Layout.preferredHeight: warningColumn.implicitHeight + 16
-                radius: 5
-                color: "#33260F"
+                Layout.preferredHeight: warningColumn.implicitHeight + design.space16
+                radius: design.chipRadius
+                color: "#2E2412"
                 border.color: window.warning
-                border.width: 1
+                border.width: design.borderWidth
                 ColumnLayout {
                     id: warningColumn
                     anchors.fill: parent
-                    anchors.margins: 8
-                    spacing: 4
+                    anchors.margins: 12
+                    spacing: design.space8
                     Text {
                         Layout.fillWidth: true
                         text: analysis.pendingCount + " pistas sin analizar: el beat grid, la tonalidad y la waveform saldrán vacíos. Pulsa «Analizar ahora» o usa «Analizar y exportar» en el dispositivo."
                         color: window.warning
-                        font.pixelSize: 11
+                        font.pixelSize: design.fontCaption
                         wrapMode: Text.WordWrap
                     }
                     OdeButton {
@@ -563,19 +852,19 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 visible: devices.deviceCount === 0
-                spacing: 8
+                spacing: design.space16
                 Text {
                     width: parent.width
                     text: "No se detectó ninguna memoria USB"
                     color: window.textPrimary
-                    font.pixelSize: 14
+                    font.pixelSize: design.fontHeading
                     horizontalAlignment: Text.AlignHCenter
                 }
                 Text {
                     width: parent.width
                     text: "Conecta un pendrive formateado en FAT32 y pulsa «Actualizar». Los volúmenes internos se excluyen automáticamente."
                     color: window.textSecondary
-                    font.pixelSize: 11
+                    font.pixelSize: design.fontCaption
                     wrapMode: Text.WordWrap
                     horizontalAlignment: Text.AlignHCenter
                 }
@@ -587,52 +876,52 @@ ApplicationWindow {
                 clip: true
                 model: devices
                 visible: devices.deviceCount > 0
-                spacing: 6
+                spacing: design.space8
                 delegate: Rectangle {
                     width: ListView.view.width
-                    height: 76
-                    radius: 6
-                    color: window.raised
-                    border.color: model.fat32 ? window.success : window.warning
-                    border.width: 1
+                    height: design.listItemHeight
+                    radius: design.chipRadius
+                    color: design.surface
+                    border.color: model.fat32 ? design.success : design.warning
+                    border.width: design.borderWidth
                     RowLayout {
                         anchors.fill: parent
-                        anchors.margins: 10
-                        spacing: 10
+                        anchors.margins: 12
+                        spacing: 12
                         ColumnLayout {
                             Layout.fillWidth: true
-                            spacing: 3
+                            spacing: 4
                             RowLayout {
                                 Layout.fillWidth: true
                                 Text {
                                     text: "▣  " + model.name
                                     color: window.textPrimary
-                                    font.pixelSize: 14
+                                    font.pixelSize: design.fontHeading
                                     font.bold: true
                                     Layout.fillWidth: true
                                     elide: Text.ElideRight
                                 }
                                 Text {
                                     text: model.fat32 ? "FAT32" : model.fileSystem.toUpperCase()
-                                    color: model.fat32 ? window.success : window.warning
-                                    font.pixelSize: 11
+                                    color: model.fat32 ? design.success : design.warning
+                                    font.pixelSize: design.fontCaption
                                 }
                             }
                             Text {
                                 Layout.fillWidth: true
                                 text: model.summary
                                 color: window.textSecondary
-                                font.pixelSize: 11
+                                font.pixelSize: design.fontCaption
                                 elide: Text.ElideRight
                             }
                             Text {
                                 text: model.writable ? "Escribible" : "Sólo lectura"
                                 color: model.writable ? window.textSecondary : window.accent
-                                font.pixelSize: 11
+                                font.pixelSize: design.fontCaption
                             }
                         }
                         RowLayout {
-                            spacing: 6
+                            spacing: design.space8
                             Layout.alignment: Qt.AlignVCenter
                             OdeButton {
                                 Layout.preferredWidth: 150
@@ -703,17 +992,17 @@ ApplicationWindow {
 
             RowLayout {
                 Layout.fillWidth: true
-                spacing: 8
+                spacing: design.space8
                 OdeButton {
                     Layout.preferredWidth: 140
-                    Layout.preferredHeight: 34
+                    Layout.preferredHeight: design.buttonHeight
                     text: "Otra carpeta…"
                     onClicked: { devicePopup.close(); folderDialog.open() }
                 }
                 Item { Layout.fillWidth: true }
                 OdeButton {
                     Layout.preferredWidth: 90
-                    Layout.preferredHeight: 34
+                    Layout.preferredHeight: design.buttonHeight
                     text: "Cerrar"
                     onClicked: devicePopup.close()
                 }
@@ -748,7 +1037,7 @@ ApplicationWindow {
                 Text {
                     text: "CUES · " + cuePopup.trackName
                     color: window.textPrimary
-                    font.pixelSize: 14
+                    font.pixelSize: design.fontHeading
                     font.bold: true
                     Layout.fillWidth: true
                     elide: Text.ElideRight
@@ -756,7 +1045,7 @@ ApplicationWindow {
                 Text {
                     text: cues.cueCount + " cues"
                     color: window.textSecondary
-                    font.pixelSize: 11
+                    font.pixelSize: design.fontCaption
                 }
                 OdeButton {
                     Layout.preferredWidth: 80
@@ -779,18 +1068,18 @@ ApplicationWindow {
                     color: window.raised
                     RowLayout {
                         anchors.fill: parent
-                        anchors.margins: 8
+                        anchors.margins: design.space8
                         spacing: 10
                         Rectangle {
                             Layout.preferredWidth: 66
                             Layout.preferredHeight: 22
                             radius: 4
-                            color: "#101114"
+                            color: design.bg
                             Text {
                                 anchors.centerIn: parent
                                 text: model.label
                                 color: model.kind === 0 ? window.accent : window.success
-                                font.pixelSize: 11
+                                font.pixelSize: design.fontCaption
                                 font.bold: true
                             }
                         }
@@ -805,7 +1094,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             text: model.comment || model.name || "—"
                             color: window.textSecondary
-                            font.pixelSize: 11
+                            font.pixelSize: design.fontCaption
                             elide: Text.ElideRight
                         }
                         OdeButton { text: "▶"; enabled: preview.available; onClicked: preview.play(cuePopup.audioPath, model.time, cuePopup.trackName) }
@@ -831,23 +1120,23 @@ ApplicationWindow {
                     id: cueKind
                     Layout.fillWidth: true
                     model: ["Hot cue", "Memory cue", "Loop"]
-                    background: Rectangle { radius: 4; color: "#101114"; border.color: window.border; border.width: 1 }
-                    contentItem: Text { text: cueKind.displayText; color: window.textPrimary; font.pixelSize: 11; verticalAlignment: Text.AlignVCenter; leftPadding: 8 }
+                    background: Rectangle { radius: 4; color: design.bg; border.color: window.border; border.width: 1 }
+                    contentItem: Text { text: cueKind.displayText; color: window.textPrimary; font.pixelSize: design.fontCaption; verticalAlignment: Text.AlignVCenter; leftPadding: 8 }
                 }
                 ComboBox {
                     id: cueHotNumber
                     Layout.fillWidth: true
                     visible: cueKind.currentIndex === 0
                     model: ["A", "B", "C", "D", "E", "F", "G", "H"]
-                    background: Rectangle { radius: 4; color: "#101114"; border.color: window.border; border.width: 1 }
-                    contentItem: Text { text: cueHotNumber.displayText; color: window.textPrimary; font.pixelSize: 11; verticalAlignment: Text.AlignVCenter; leftPadding: 8 }
+                    background: Rectangle { radius: 4; color: design.bg; border.color: window.border; border.width: 1 }
+                    contentItem: Text { text: cueHotNumber.displayText; color: window.textPrimary; font.pixelSize: design.fontCaption; verticalAlignment: Text.AlignVCenter; leftPadding: 8 }
                 }
                 ComboBox {
                     id: cueColor
                     Layout.fillWidth: true
                     model: ["Sin color", "Pink", "Red", "Orange", "Yellow", "Green", "Aqua", "Blue", "Purple"]
-                    background: Rectangle { radius: 4; color: "#101114"; border.color: window.border; border.width: 1 }
-                    contentItem: Text { text: cueColor.displayText; color: window.textPrimary; font.pixelSize: 11; verticalAlignment: Text.AlignVCenter; leftPadding: 8 }
+                    background: Rectangle { radius: 4; color: design.bg; border.color: window.border; border.width: 1 }
+                    contentItem: Text { text: cueColor.displayText; color: window.textPrimary; font.pixelSize: design.fontCaption; verticalAlignment: Text.AlignVCenter; leftPadding: 8 }
                 }
                 OdeButton {
                     Layout.fillWidth: true
@@ -871,7 +1160,7 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     placeholderText: "Tiempo (s)"
                     color: window.textPrimary
-                    background: Rectangle { radius: 4; color: "#101114"; border.color: window.border; border.width: 1 }
+                    background: Rectangle { radius: 4; color: design.bg; border.color: window.border; border.width: 1 }
                 }
                 TextField {
                     id: cueLoopEnd
@@ -879,21 +1168,21 @@ ApplicationWindow {
                     visible: cueKind.currentIndex === 2
                     placeholderText: "Fin del loop (s)"
                     color: window.textPrimary
-                    background: Rectangle { radius: 4; color: "#101114"; border.color: window.border; border.width: 1 }
+                    background: Rectangle { radius: 4; color: design.bg; border.color: window.border; border.width: 1 }
                 }
                 TextField {
                     id: cueName
                     Layout.fillWidth: true
                     placeholderText: "Nombre"
                     color: window.textPrimary
-                    background: Rectangle { radius: 4; color: "#101114"; border.color: window.border; border.width: 1 }
+                    background: Rectangle { radius: 4; color: design.bg; border.color: window.border; border.width: 1 }
                 }
                 TextField {
                     id: cueComment
                     Layout.fillWidth: true
                     placeholderText: "Comentario"
                     color: window.textPrimary
-                    background: Rectangle { radius: 4; color: "#101114"; border.color: window.border; border.width: 1 }
+                    background: Rectangle { radius: 4; color: design.bg; border.color: window.border; border.width: 1 }
                 }
             }
             PlaybackBar { Layout.fillWidth: true; controller: preview }
@@ -919,22 +1208,22 @@ ApplicationWindow {
     SplitView {
         anchors.fill: parent
         handle: Rectangle {
-            implicitWidth: 6
+            implicitWidth: 2
             color: SplitHandle.hovered || SplitHandle.pressed ? window.accent : window.border
         }
         Rectangle {
-            SplitView.minimumWidth: 160
-            SplitView.preferredWidth: 180
-            SplitView.maximumWidth: 320
+            SplitView.minimumWidth: design.railMinWidth
+            SplitView.preferredWidth: design.railWidth
+            SplitView.maximumWidth: design.railMaxWidth
             color: panel
 
             ColumnLayout {
                 anchors.fill: parent
-                anchors.margins: 16
-                spacing: 8
+                anchors.margins: design.space16
+                spacing: design.space8
 
-                Text { text: "OPEN DECK"; color: textPrimary; font.pixelSize: 20; font.bold: true }
-                Text { text: "EXPORT"; color: accent; font.pixelSize: 20; font.bold: true }
+                Text { text: "OPEN DECK"; color: textPrimary; font.pixelSize: design.fontDisplay; font.bold: true }
+                Text { text: "EXPORT"; color: accent; font.pixelSize: design.fontDisplay; font.bold: true }
 
                 Item { Layout.preferredHeight: 12 }
 
@@ -944,29 +1233,48 @@ ApplicationWindow {
                     color: border
                 }
 
-                Text { text: "Pasos"; color: textPrimary; font.pixelSize: 13; font.bold: true }
+                Text { text: "Pasos"; color: textPrimary; font.pixelSize: design.fontCaption; font.bold: true }
                 Text {
                     Layout.fillWidth: true
                     text: "1 · Arrastra tu música\n2 · Analiza la biblioteca\n3 · Crea una lista y pulsa +\n4 · Exporta al USB"
                     color: textSecondary
-                    font.pixelSize: 11
+                    font.pixelSize: design.fontCaption
                     lineHeight: 1.5
                     wrapMode: Text.WordWrap
                 }
 
                 Item { Layout.preferredHeight: 6 }
 
-                Text { text: "ANÁLISIS"; color: textPrimary; font.pixelSize: 12; font.bold: true }
-                Text {
+                Rectangle {
                     Layout.fillWidth: true
-                    text: analysis.pendingCount + " pistas pendientes"
-                    color: analysis.pendingCount > 0 ? warning : success
-                    font.pixelSize: 11
-                    wrapMode: Text.WordWrap
-                }
+                    color: design.surface
+                    border.color: design.border
+                    border.width: design.borderWidth
+                    radius: design.surfaceRadius
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: design.space16
+                        spacing: design.space8
+                        Text { text: "ANÁLISIS"; color: textPrimary; font.pixelSize: design.fontCaption; font.bold: true }
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 24
+                            radius: design.chipRadius
+                            color: analysis.pendingCount > 0 ? design.warning : design.success
+                            Text {
+                                anchors.centerIn: parent
+                                text: analysis.pendingCount > 0
+                                    ? analysis.pendingCount + " pistas pendientes"
+                                    : "Biblioteca analizada"
+                                color: "#FFFFFF"
+                                font.pixelSize: design.fontCaption
+                                font.bold: true
+                                wrapMode: Text.WordWrap
+                            }
+                        }
                 OdeButton {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 34
+                    Layout.preferredHeight: design.buttonHeight
                     text: analysis.running ? "Analizando…" : "Analizar biblioteca"
                     enabled: !library.importing && !analysis.running && !exporter.running
                              && analysis.pendingCount > 0 && analysis.ffmpegAvailable
@@ -976,7 +1284,7 @@ ApplicationWindow {
                 // procesar toda la biblioteca (útil tras mejorar el detector).
                 OdeButton {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 34
+                    Layout.preferredHeight: design.buttonHeight
                     text: analysis.running ? "Analizando…" : "Reanalizar toda la biblioteca"
                     enabled: !library.importing && !analysis.running && !exporter.running
                              && library.trackCount > 0 && analysis.ffmpegAvailable
@@ -986,7 +1294,7 @@ ApplicationWindow {
                 // choose which one builds the grid for the current selection.
                 OdeButton {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 34
+                    Layout.preferredHeight: design.buttonHeight
                     text: "BPM de la etiqueta (selección)"
                     enabled: !library.importing && !analysis.running && !exporter.running
                              && analysis.ffmpegAvailable
@@ -994,7 +1302,7 @@ ApplicationWindow {
                 }
                 OdeButton {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 34
+                    Layout.preferredHeight: design.buttonHeight
                     text: "Recalcular BPM desde el audio (selección)"
                     enabled: !library.importing && !analysis.running && !exporter.running
                              && analysis.ffmpegAvailable
@@ -1017,8 +1325,11 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     text: analysis.ffmpegAvailable ? analysis.statusText : "ffmpeg no encontrado"
                     color: analysis.ffmpegAvailable ? textSecondary : accent
-                    font.pixelSize: 10
+                    font.pixelSize: design.fontSmall
                     wrapMode: Text.WordWrap
+                }
+                    }
+
                 }
 
                 Item { Layout.fillHeight: true }
@@ -1031,7 +1342,7 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         text: library.missingCount + " pistas no se encuentran en su ubicación original. Se omitirán al exportar."
                         color: warning
-                        font.pixelSize: 10
+                        font.pixelSize: design.fontSmall
                         wrapMode: Text.WordWrap
                     }
                     RowLayout {
@@ -1079,7 +1390,7 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     text: playlists.totalTrackCount + " pistas en listas · " + library.trackCount + " en biblioteca"
                     color: success
-                    font.pixelSize: 11
+                    font.pixelSize: design.fontCaption
                     wrapMode: Text.WordWrap
                     horizontalAlignment: Text.AlignHCenter
                 }
@@ -1095,7 +1406,7 @@ ApplicationWindow {
 
                 OdeButton {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 34
+                    Layout.preferredHeight: design.buttonHeight
                     text: "Convertir FLAC / OGG → WAV"
                     onClicked: converterWindow.show()
                 }
@@ -1120,12 +1431,12 @@ ApplicationWindow {
                     visible: exporter.running
                     text: exporter.statusText
                     color: textSecondary
-                    font.pixelSize: 10
+                    font.pixelSize: design.fontSmall
                     wrapMode: Text.WordWrap
                 }
                 OdeButton {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 34
+                    Layout.preferredHeight: design.buttonHeight
                     visible: exporter.running
                     text: "Cancelar exportación"
                     onClicked: exporter.cancel()
@@ -1136,7 +1447,7 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     text: ""
                     color: textSecondary
-                    font.pixelSize: 11
+                    font.pixelSize: design.fontCaption
                     wrapMode: Text.WordWrap
                 }
 
@@ -1144,7 +1455,7 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     text: "Genera export.pdb + ANLZ para CDJ / XDJ-RX. Sin verificar en hardware."
                     color: textSecondary
-                    font.pixelSize: 10
+                    font.pixelSize: design.fontSmall
                     wrapMode: Text.WordWrap
                 }
             }
@@ -1188,11 +1499,17 @@ ApplicationWindow {
             }
 
             // Empty state.
-            Column {
+            Rectangle {
                 anchors.centerIn: parent
+                color: design.surface
+                border.color: design.border
+                border.width: design.borderWidth
+                radius: design.surfaceRadius
                 visible: library.trackCount === 0
-                spacing: 10
-                width: 380
+                Column {
+                    anchors.centerIn: parent
+                    spacing: 10
+                    width: 380
 
                 Rectangle {
                     anchors.horizontalCenter: parent.horizontalCenter
@@ -1211,7 +1528,7 @@ ApplicationWindow {
                     width: parent.width
                     text: "Arrastra tus canciones aquí"
                     color: textPrimary
-                    font.pixelSize: 24
+                    font.pixelSize: design.fontDisplay
                     font.bold: true
                     horizontalAlignment: Text.AlignHCenter
                 }
@@ -1221,7 +1538,7 @@ ApplicationWindow {
                         ? "Suelta archivos de audio o carpetas para añadirlos a «" + window.selectedPlaylistName + "»."
                         : "Suelta archivos de audio o carpetas para añadirlos a la biblioteca."
                     color: textSecondary
-                    font.pixelSize: 13
+                    font.pixelSize: design.fontBody
                     wrapMode: Text.WordWrap
                     horizontalAlignment: Text.AlignHCenter
                 }
@@ -1229,24 +1546,32 @@ ApplicationWindow {
                     width: parent.width
                     text: "MP3 · WAV · FLAC · AIFF · M4A · AAC · OGG"
                     color: textSecondary
-                    font.pixelSize: 11
+                    font.pixelSize: design.fontCaption
                     horizontalAlignment: Text.AlignHCenter
+                }
                 }
             }
 
             // Track table.
-            ColumnLayout {
+            Rectangle {
                 anchors.fill: parent
-                anchors.margins: 18
+                anchors.margins: design.space16
+                color: design.surface
+                border.color: design.border
+                border.width: design.borderWidth
+                radius: design.surfaceRadius
                 visible: library.trackCount > 0
-                spacing: 8
+                ColumnLayout {
+                    anchors.fill: parent
+                    anchors.margins: design.space16
+                    spacing: design.space8
 
                 RowLayout {
                     Layout.fillWidth: true
                     Text {
                         text: tracks.playlistId > 0 ? window.selectedPlaylistName : "BIBLIOTECA"
                         color: textPrimary
-                        font.pixelSize: 14
+                        font.pixelSize: design.fontHeading
                         font.bold: true
                         Layout.fillWidth: true
                     }
@@ -1330,7 +1655,7 @@ ApplicationWindow {
                         height: tracks.count > 0 && tracks.playlistId > 0 && trackSort.currentIndex === 0 && !descending.checked ? 30 : 0
                         visible: height > 0
                         color: raised
-                        Text { anchors.centerIn: parent; text: "Soltar aquí para mover al final del set"; color: textSecondary; font.pixelSize: 11 }
+                        Text { anchors.centerIn: parent; text: "Soltar aquí para mover al final del set"; color: textSecondary; font.pixelSize: design.fontCaption }
                         DropArea {
                             anchors.fill: parent
                             keys: ["track-order"]
@@ -1339,9 +1664,14 @@ ApplicationWindow {
                     }
                     delegate: Rectangle {
                         width: ListView.view.width
-                        height: 44
-                        color: index % 2 === 0 ? panel : bg
-                        radius: 4
+                        height: 56
+                        color: tracks.selectedIds.indexOf(model.trackId) >= 0
+                            ? design.accent
+                            : (rowHover.hovered ? "#353A42" : design.surface)
+                        opacity: tracks.selectedIds.indexOf(model.trackId) >= 0 ? 0.92 : 1
+                        radius: 10
+                        border.color: design.border
+                        border.width: design.borderWidth
                         // The tag and the estimate are stored apart: show both so
                         // the effective value in the row is explainable.
                         HoverHandler { id: rowHover }
@@ -1420,6 +1750,7 @@ ApplicationWindow {
                             }
                         }
                     }
+                }
                 }
             }
         }
@@ -1508,7 +1839,7 @@ ApplicationWindow {
                     OdeButton { text: "+ Lista"; onClicked: window.createNode(false) }
                     OdeButton { text: "+ Carpeta"; onClicked: window.createNode(true) }
                 }
-                Text { text: "Arrastra ⠿ para cambiar el orden. Usa Mover para cambiar de carpeta."; color: textSecondary; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+                Text { text: "Arrastra ⠿ para cambiar el orden. Usa Mover para cambiar de carpeta."; color: textSecondary; font.pixelSize: design.fontCaption; wrapMode: Text.WordWrap; Layout.fillWidth: true }
             }
         }
     }
@@ -1567,5 +1898,6 @@ ApplicationWindow {
     // izquierda; no es modal y puede permanecer abierta mientras se exporta.
     ConverterWindow {
         id: converterWindow
+        design: design
     }
 }
