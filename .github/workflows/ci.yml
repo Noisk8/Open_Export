@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Debug
+            build_type: Debug
+            sanitizers: "OFF"
+          - name: Release
+            build_type: Release
+            sanitizers: "OFF"
+          - name: ASan-UBSan
+            build_type: Debug
+            sanitizers: "ON"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build g++ ffmpeg \
+            qt6-base-dev qt6-declarative-dev qt6-tools-dev \
+            qml6-module-qtquick qml6-module-qtquick-controls \
+            qml6-module-qtquick-layouts qml6-module-qtquick-dialogs \
+            qml6-module-qtmultimedia \
+            libsqlite3-dev libtag1-dev libssl-dev
+
+      - name: Configure (${{ matrix.name }})
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} \
+            -DENABLE_STRICT_WARNINGS=ON \
+            -DENABLE_SANITIZERS=${{ matrix.sanitizers }}
+
+      - name: Build (${{ matrix.name }})
+        run: cmake --build build --parallel
+
+      - name: Test (${{ matrix.name }})
+        env:
+          QT_QPA_PLATFORM: offscreen
+          ASAN_OPTIONS: detect_leaks=0:abort_on_error=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: ctest --test-dir build --output-on-failure

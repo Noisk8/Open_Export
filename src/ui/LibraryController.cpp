@@ -33,6 +33,7 @@ LibraryController::LibraryController(library::DatabaseManager& db, QObject* pare
 LibraryController::~LibraryController() {
     m_cancelImport.storeRelaxed(true);
     if (m_importThread) m_importThread->wait();
+    if (m_relocateThread) m_relocateThread->wait();
 }
 
 void LibraryController::cancelImport() { m_cancelImport.storeRelaxed(true); }
@@ -311,6 +312,32 @@ int LibraryController::relocateMissing() {
     const library::RelocationReport report = library::LibraryRelocator::relocate(m_db, &error);
     reload();
     return report.relocated;
+}
+
+void LibraryController::relocateMissingAsync() {
+    if (m_importing || m_relocating) return;
+    delete m_relocateThread;
+    m_relocateThread = nullptr;
+    m_relocating = true;
+    const QString dbPath = m_db.databasePath();
+    m_relocateThread = QThread::create([this, dbPath] {
+        int relocated = 0;
+        library::DatabaseManager workerDb(dbPath);
+        QString error;
+        if (workerDb.open(&error)) {
+            const library::RelocationReport report =
+                    library::LibraryRelocator::relocate(workerDb, &error);
+            relocated = report.relocated;
+        }
+        QMetaObject::invokeMethod(this, [this, relocated] {
+            if (m_relocateThread) m_relocateThread->wait();
+            m_relocating = false;
+            if (relocated > 0) reload();
+            emit relocationFinished(relocated);
+        }, Qt::QueuedConnection);
+    });
+    m_relocateThread->setParent(this);
+    m_relocateThread->start();
 }
 
 void LibraryController::refresh() {

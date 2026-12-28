@@ -10,7 +10,7 @@ namespace {
 constexpr int kMaxShortAscii = 126;
 
 constexpr char kLongAscii = 0x40;
-constexpr char kLongUtf16 = 0x90;
+constexpr char kLongUtf16 = static_cast<char>(0x90);
 
 void appendU16LE(QByteArray& out, int value) {
     out.append(char(value & 0xff));

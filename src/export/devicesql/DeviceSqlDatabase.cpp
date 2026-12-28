@@ -5,11 +5,6 @@ namespace device {
 
 namespace {
 
-void putU16(QByteArray& page, int offset, quint16 value) {
-    page[offset] = static_cast<char>(value & 0xff);
-    page[offset + 1] = static_cast<char>((value >> 8) & 0xff);
-}
-
 void putU32(QByteArray& page, int offset, quint32 value) {
     for (int i = 0; i < 4; ++i) {
         page[offset + i] = static_cast<char>((value >> (8 * i)) & 0xff);

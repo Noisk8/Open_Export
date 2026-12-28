@@ -27,48 +27,7 @@ ApplicationWindow {
 
     header: WindowControls { targetWindow: window }
 
-    QtObject {
-        id: design
-
-        // ---- Colors ----
-        readonly property color bg: "#101114"
-        readonly property color panel: "#191B20"
-        readonly property color surface: "#24272E"
-        readonly property color border: "#2B2E35"
-        readonly property color textPrimary: "#FFFFFF"
-        readonly property color textSecondary: "#9CA3AF"
-        readonly property color accent: "#EF4444"
-        readonly property color success: "#22C55E"
-        readonly property color warning: "#F59E0B"
-        readonly property color error: "#EF4444"
-
-        // ---- Spacing (8px grid) ----
-        readonly property int space8: 8
-        readonly property int space16: 16
-        readonly property int space24: 24
-        readonly property int space32: 32
-        readonly property int space48: 48
-
-        // Component metrics
-        readonly property int listItemHeight: 44
-        readonly property int buttonHeight: 44
-        readonly property int buttonRadius: 10
-
-        // ---- Shell metrics (S2) ----
-        readonly property int railWidth: 220
-        readonly property int railMinWidth: 160
-        readonly property int railMaxWidth: 340
-        readonly property int surfaceRadius: 14
-        readonly property int chipRadius: 8
-        readonly property int borderWidth: 1
-
-        // ---- Typography (pixelSize scale) ----
-        readonly property int fontDisplay: 22
-        readonly property int fontHeading: 15
-        readonly property int fontBody: 13
-        readonly property int fontCaption: 11
-        readonly property int fontSmall: 10
-    }
+    Design { id: design }
 
     readonly property color bg: design.bg
     readonly property color panel: design.panel
@@ -550,170 +509,12 @@ ApplicationWindow {
     function analyzeAndExport(destination) {
         openExportConfirmation(destination, true)
     }
-    Popup {
+    ExportConfirmPopup {
         id: exportConfirm
-        anchors.centerIn: Overlay.overlay
-        width: Math.min(700, window.width - 48)
-        modal: true
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-
-        background: Rectangle {
-            color: design.surface
-            border.color: design.border
-            border.width: design.borderWidth
-            radius: design.surfaceRadius
-            Behavior on opacity { NumberAnimation { duration: 150 } }
-
-            ColumnLayout {
-                anchors.fill: parent
-                anchors.margins: design.space24
-                spacing: design.space16
-
-                Text {
-                    Layout.fillWidth: true
-                    text: "Revisar exportación"
-                    color: window.textPrimary
-                    font.pixelSize: design.fontHeading
-                    font.bold: true
-                    wrapMode: Text.WordWrap
-                }
-
-                // Preview grouped into labeled sections instead of one text block.
-                ScrollView {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    Item {
-                        clip: true
-                        width: exportConfirm.width - design.space48
-                        height: Math.min(window.height * 0.45, previewColumn.implicitHeight || 300)
-                        ColumnLayout {
-                            id: previewColumn
-                            spacing: 12
-                            width: exportConfirm.width - design.space48
-
-                            RowLayout {
-                                Layout.fillWidth: true
-                                spacing: design.space8
-                                Text { text: "Destino"; color: window.textSecondary; font.pixelSize: design.fontCaption; font.bold: true }
-                                Text { text: window.exportPreview.destination || "—"; color: window.textPrimary; font.pixelSize: design.fontBody; elide: Text.ElideRight; Layout.fillWidth: true }
-                            }
-
-                            RowLayout {
-                                Layout.fillWidth: true
-                                spacing: design.space8
-                                Text { text: "Listas"; color: window.textSecondary; font.pixelSize: design.fontCaption; font.bold: true }
-                                Text { text: (window.exportPreview.playlists || 0) + " listas · " + (window.exportPreview.tracks || 0) + " pistas únicas"; color: window.textPrimary; font.pixelSize: design.fontBody; Layout.fillWidth: true }
-                            }
-
-                            RowLayout {
-                                Layout.fillWidth: true
-                                spacing: design.space8
-                                Text { text: "Audio"; color: window.textSecondary; font.pixelSize: design.fontCaption; font.bold: true }
-                                Text { text: ((window.exportPreview.audioBytes || 0) / 1048576).toFixed(1) + " MiB"; color: window.textPrimary; font.pixelSize: design.fontBody; Layout.fillWidth: true }
-                            }
-
-                            RowLayout {
-                                Layout.fillWidth: true
-                                spacing: design.space8
-                                Text { text: "Espacio disponible"; color: window.textSecondary; font.pixelSize: design.fontCaption; font.bold: true }
-                                Text { text: (window.exportPreview.availableBytes >= 0 ? (window.exportPreview.availableBytes / 1048576).toFixed(1) + " MiB" : "desconocido"); color: window.textPrimary; font.pixelSize: design.fontBody; Layout.fillWidth: true }
-                            }
-
-                            Rectangle {
-                                Layout.fillWidth: true
-                                Layout.preferredHeight: 1
-                                color: design.border
-                            }
-
-                            RowLayout {
-                                Layout.fillWidth: true
-                                spacing: design.space8
-                                Text { text: "Estado"; color: window.textSecondary; font.pixelSize: design.fontCaption; font.bold: true }
-                                Text {
-                                    color: window.exportPreview.extensionError || (window.exportPreview.availableBytes >= 0 && window.exportPreview.audioBytes > window.exportPreview.availableBytes) ? window.warning : window.success
-                                    font.pixelSize: design.fontBody
-                                    Layout.fillWidth: true
-                                    wrapMode: Text.WordWrap
-                                    text: (window.exportPreview.needsWav || 0) > 0
-                                        ? "Pendientes de conversión: " + window.exportPreview.pendingWav.join(", ")
-                                        : (window.exportPreview.missing || 0) > 0
-                                        ? "Archivos ausentes que se omitirán: " + window.exportPreview.missing
-                                        : (window.exportPreview.extensionError ? window.exportPreview.extensionError : "Listo para exportar")
-                                }
-                            }
-
-                            RowLayout {
-                                Layout.fillWidth: true
-                                spacing: design.space8
-                                Text { text: "My Tags / Bancos"; color: window.textSecondary; font.pixelSize: design.fontCaption; font.bold: true }
-                                Text {
-                                    text: ((window.exportPreview.tags || 0) + (window.exportPreview.banks || 0) > 0
-                                        ? "My Tags: " + (window.exportPreview.tags || 0) + " · Bancos: " + (window.exportPreview.banks || 0)
-                                        : "—")
-                                    color: window.textPrimary
-                                    font.pixelSize: design.fontBody
-                                    Layout.fillWidth: true
-                                }
-                            }
-
-                            Label {
-                                Layout.fillWidth: true
-                                text: "La biblioteca del destino se reemplaza por esta selección. No se fusiona con otras listas del USB."
-                                wrapMode: Text.WordWrap
-                                color: window.textSecondary
-                                font.pixelSize: design.fontCaption
-                            }
-
-                            Label {
-                                visible: window.exportPreview.availableBytes >= 0 && window.exportPreview.audioBytes > window.exportPreview.availableBytes
-                                Layout.fillWidth: true
-                                text: "El audio supera el espacio libre; revisa el destino (una exportación incremental puede reutilizar archivos)."
-                                wrapMode: Text.WordWrap
-                                color: window.warning
-                                font.pixelSize: design.fontCaption
-                            }
-                        }
-                    }
-                }
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: design.space8
-                    Item { Layout.fillWidth: true }
-                    OdeButton {
-                        visible: (window.exportPreview.needsWav || 0) > 0
-                        text: "Convertir pistas pendientes…"
-                        enabled: !converter.running
-                        onClicked: {
-                            converter.addPaths(window.exportPreview.pendingWav)
-                            exportConfirm.close()
-                            converterWindow.show()
-                        }
-                    }
-                    OdeButton {
-                        text: "Cancelar"
-                        onClicked: {
-                            window.analyzeBeforeExport = false
-                            exportConfirm.close()
-                        }
-                    }
-                    OdeButton {
-                        primary: true
-                        text: "Exportar"
-                        enabled: window.exportPreview.tracks > window.exportPreview.missing
-                            && (window.exportPreview.needsWav || 0) === 0 && !window.exportPreview.extensionError
-                        onClicked: {
-                            if (window.analyzeBeforeExport) {
-                                window.waitingForAnalysis = true
-                                analysis.analyzeTracks(exporter.selectedTrackIds(), exporter.useWavForFlac)
-                            } else exporter.exportTo(window.pendingExportPath)
-                            window.analyzeBeforeExport = false
-                            exportConfirm.close()
-                        }
-                    }
-                }
-            }
-        }
+        design: design
+        mainWindow: window
+        converterWin: converterWindow
+        previewData: window.exportPreview
     }
 
     Connections {
@@ -1011,182 +812,11 @@ ApplicationWindow {
     }
 
     // Fase 3: hot cues, memory cues and loops of the selected track.
-    Popup {
+    CueEditorPopup {
         id: cuePopup
-        property string audioPath: ""
-        anchors.centerIn: Overlay.overlay
-        width: Math.min(820, window.width - 40)
-        height: Math.min(620, window.height - 40)
-        modal: true
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-        property string trackName: ""
-        background: Rectangle {
-            radius: 8
-            color: window.panel
-            border.color: window.border
-            border.width: 1
-        }
-
-        ColumnLayout {
-            anchors.fill: parent
-            anchors.margins: 18
-            spacing: 10
-
-            RowLayout {
-                Layout.fillWidth: true
-                Text {
-                    text: "CUES · " + cuePopup.trackName
-                    color: window.textPrimary
-                    font.pixelSize: design.fontHeading
-                    font.bold: true
-                    Layout.fillWidth: true
-                    elide: Text.ElideRight
-                }
-                Text {
-                    text: cues.cueCount + " cues"
-                    color: window.textSecondary
-                    font.pixelSize: design.fontCaption
-                }
-                OdeButton {
-                    Layout.preferredWidth: 80
-                    Layout.preferredHeight: 30
-                    text: "Cerrar"
-                    onClicked: cuePopup.close()
-                }
-            }
-
-            ListView {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                clip: true
-                model: cues
-                spacing: 4
-                delegate: Rectangle {
-                    width: ListView.view.width
-                    height: 44
-                    radius: 5
-                    color: window.raised
-                    RowLayout {
-                        anchors.fill: parent
-                        anchors.margins: design.space8
-                        spacing: 10
-                        Rectangle {
-                            Layout.preferredWidth: 66
-                            Layout.preferredHeight: 22
-                            radius: 4
-                            color: design.bg
-                            Text {
-                                anchors.centerIn: parent
-                                text: model.label
-                                color: model.kind === 0 ? window.accent : window.success
-                                font.pixelSize: design.fontCaption
-                                font.bold: true
-                            }
-                        }
-                        Text {
-                            text: cues.timeLabel(model.time)
-                                  + (model.kind === 2 ? " → " + cues.timeLabel(model.loopTime) : "")
-                            color: window.textPrimary
-                            font.pixelSize: 12
-                            Layout.preferredWidth: 130
-                        }
-                        Text {
-                            Layout.fillWidth: true
-                            text: model.comment || model.name || "—"
-                            color: window.textSecondary
-                            font.pixelSize: design.fontCaption
-                            elide: Text.ElideRight
-                        }
-                        OdeButton { text: "▶"; enabled: preview.available; onClicked: preview.play(cuePopup.audioPath, model.time, cuePopup.trackName) }
-                        OdeButton {
-                            Layout.preferredWidth: 32
-                            Layout.preferredHeight: 28
-                            text: "✕"
-                            onClicked: cues.removeCue(index)
-                        }
-                    }
-                }
-            }
-
-            Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: window.border }
-
-            GridLayout {
-                Layout.fillWidth: true
-                columns: 4
-                rowSpacing: 6
-                columnSpacing: 8
-
-                ComboBox {
-                    id: cueKind
-                    Layout.fillWidth: true
-                    model: ["Hot cue", "Memory cue", "Loop"]
-                    background: Rectangle { radius: 4; color: design.bg; border.color: window.border; border.width: 1 }
-                    contentItem: Text { text: cueKind.displayText; color: window.textPrimary; font.pixelSize: design.fontCaption; verticalAlignment: Text.AlignVCenter; leftPadding: 8 }
-                }
-                ComboBox {
-                    id: cueHotNumber
-                    Layout.fillWidth: true
-                    visible: cueKind.currentIndex === 0
-                    model: ["A", "B", "C", "D", "E", "F", "G", "H"]
-                    background: Rectangle { radius: 4; color: design.bg; border.color: window.border; border.width: 1 }
-                    contentItem: Text { text: cueHotNumber.displayText; color: window.textPrimary; font.pixelSize: design.fontCaption; verticalAlignment: Text.AlignVCenter; leftPadding: 8 }
-                }
-                ComboBox {
-                    id: cueColor
-                    Layout.fillWidth: true
-                    model: ["Sin color", "Pink", "Red", "Orange", "Yellow", "Green", "Aqua", "Blue", "Purple"]
-                    background: Rectangle { radius: 4; color: design.bg; border.color: window.border; border.width: 1 }
-                    contentItem: Text { text: cueColor.displayText; color: window.textPrimary; font.pixelSize: design.fontCaption; verticalAlignment: Text.AlignVCenter; leftPadding: 8 }
-                }
-                OdeButton {
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 32
-                    text: "Añadir cue"
-                    primary: true
-                    onClicked: {
-                        const t = parseFloat(cueTime.text)
-                        const end = parseFloat(cueLoopEnd.text)
-                        const kind = cueKind.currentIndex
-                        const hot = kind === 0 ? cueHotNumber.currentIndex + 1 : 0
-                        if (!isFinite(t) || t < 0) { window.setStatus("Tiempo inválido", false); return }
-                        cues.addCue(kind, t, kind === 2 && isFinite(end) ? end : t,
-                                    hot, cueColor.currentIndex, cueName.text, cueComment.text)
-                        cueTime.text = ""; cueLoopEnd.text = ""; cueName.text = ""; cueComment.text = ""
-                    }
-                }
-
-                TextField {
-                    id: cueTime
-                    Layout.fillWidth: true
-                    placeholderText: "Tiempo (s)"
-                    color: window.textPrimary
-                    background: Rectangle { radius: 4; color: design.bg; border.color: window.border; border.width: 1 }
-                }
-                TextField {
-                    id: cueLoopEnd
-                    Layout.fillWidth: true
-                    visible: cueKind.currentIndex === 2
-                    placeholderText: "Fin del loop (s)"
-                    color: window.textPrimary
-                    background: Rectangle { radius: 4; color: design.bg; border.color: window.border; border.width: 1 }
-                }
-                TextField {
-                    id: cueName
-                    Layout.fillWidth: true
-                    placeholderText: "Nombre"
-                    color: window.textPrimary
-                    background: Rectangle { radius: 4; color: design.bg; border.color: window.border; border.width: 1 }
-                }
-                TextField {
-                    id: cueComment
-                    Layout.fillWidth: true
-                    placeholderText: "Comentario"
-                    color: window.textPrimary
-                    background: Rectangle { radius: 4; color: design.bg; border.color: window.border; border.width: 1 }
-                }
-            }
-            PlaybackBar { Layout.fillWidth: true; controller: preview }
-        }
+        design: design
+        mainWindow: window
+        previewPlayer: preview
     }
 
     footer: ColumnLayout {
@@ -1730,10 +1360,12 @@ ApplicationWindow {
                                 ToolTip.text: tracks.playlistId > 0 ? "Quitar de esta lista (conservar archivo)"
                                     : "Añadir a «" + window.selectedPlaylistName + "»"
                                 onClicked: {
+                                    // Removing from the active playlist destroys this delegate synchronously.
+                                    const win = window
                                     const ok = tracks.playlistId > 0
-                                        ? playlists.removeTrack(window.selectedPlaylistId, model.trackId)
-                                        : playlists.addTrack(window.selectedPlaylistId, model.trackId)
-                                    window.setStatus(ok ? "Lista actualizada" : "No se pudo actualizar la lista", ok)
+                                        ? playlists.removeTrack(win.selectedPlaylistId, model.trackId)
+                                        : playlists.addTrack(win.selectedPlaylistId, model.trackId)
+                                    win.setStatus(ok ? "Lista actualizada" : "No se pudo actualizar la lista", ok)
                                 }
                             }
                             OdeButton {

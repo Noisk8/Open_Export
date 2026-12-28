@@ -14,12 +14,14 @@
 #include <QJsonObject>
 #include <QJsonArray>
 #include <QSet>
+#include <QStandardPaths>
 #include <QStringList>
 
 #include <stdexcept>
 #include <taglib/mp4file.h>
 #include <taglib/mp4properties.h>
 
+#include "core/ProcessWait.h"
 #include "export/ExportManifest.h"
 #include "export/ExportExtensions.h"
 #include "export/ExportPublication.h"
@@ -63,18 +65,28 @@ QString sanitize(const QString& value, const QString& fallback) {
     return result;
 }
 
-void checkRxAudio(const QString& path, int type, const core::Track& audio) {
+void checkRxAudio(const QString& path, int type, const core::Track& audio,
+                  const ExportCallbacks& callbacks) {
     const bool pcm = type == 11 || type == 12;
     const bool rate = audio.sampleRate == 44100 || audio.sampleRate == 48000;
     if (type == 1 || type == 4 || type == 12) {
+        const QString ffprobe = QStandardPaths::findExecutable(QStringLiteral("ffprobe"));
+        if (ffprobe.isEmpty()) {
+            throw std::runtime_error("No se encontró ffprobe en el PATH para verificar el perfil XDJ-RX");
+        }
         QProcess probe;
-        probe.start("ffprobe", {"-v", "error", "-select_streams", "a:0", "-show_entries",
+        probe.start(ffprobe, {"-v", "error", "-select_streams", "a:0", "-show_entries",
                 "stream=codec_name,profile,sample_rate,channels,bit_rate", "-of", "json",
                 QFileInfo(path).absoluteFilePath()});
-        if (!probe.waitForFinished(30000) || probe.exitCode() != 0)
-            throw std::runtime_error(QStringLiteral("No se pudo verificar con ffprobe: %1")
-                    .arg(path).toStdString());
-        const auto streams = QJsonDocument::fromJson(probe.readAllStandardOutput())
+        QByteArray probeOutput;
+        QString probeError;
+        if (!waitForProcess(probe, 30000, callbacks.cancelled, &probeError,
+                    [&](const QByteArray& chunk) { probeOutput.append(chunk); })) {
+            if (callbacks.cancelled && callbacks.cancelled()) return;
+            throw std::runtime_error(QStringLiteral("No se pudo verificar con ffprobe: %1 (%2)")
+                    .arg(path, probeError).toStdString());
+        }
+        const auto streams = QJsonDocument::fromJson(probeOutput)
                 .object().value("streams").toArray();
         const auto stream = streams.isEmpty() ? QJsonObject{} : streams.first().toObject();
         const auto codec = stream.value("codec_name").toString();
@@ -509,7 +521,13 @@ ExportReport ExportManager::write(const ExportLibrary& library, const ExportOpti
                 if (!item.verifiedWavHash.isEmpty()
                         && (audio.sampleRate <= 0 || track.fileHash != item.verifiedWavHash))
                     throw std::runtime_error("El WAV verificado cambió; vuelve a convertir el FLAC");
-                if (options.xdjRxProfile) checkRxAudio(track.filePath, item.fileType, audio);
+                if (options.xdjRxProfile) {
+                    checkRxAudio(track.filePath, item.fileType, audio, callbacks);
+                    if (callbacks.cancelled && callbacks.cancelled()) {
+                        report.cancelled = true;
+                        return report;
+                    }
+                }
                 track.sampleDepth = audio.sampleDepth;
                 track.sampleRate = audio.sampleRate;
                 track.channels = audio.channels;

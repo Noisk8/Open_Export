@@ -15,6 +15,9 @@ if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE "Debug")
 endif()
 
+option(ENABLE_STRICT_WARNINGS "Enable strict compiler warnings" OFF)
+option(ENABLE_SANITIZERS "Enable Address and UndefinedBehavior sanitizers" OFF)
+
 # ---- Dependencies -----------------------------------------------------------
 find_package(Qt6 6.5 REQUIRED COMPONENTS
     Core
@@ -22,7 +25,6 @@ find_package(Qt6 6.5 REQUIRED COMPONENTS
     Qml
     Quick
     QuickControls2
-    QuickLayouts
     Sql
 )
 find_package(TagLib REQUIRED)
@@ -32,6 +34,7 @@ find_package(OpenSSL REQUIRED COMPONENTS Crypto)
 
 # ---- Core library (no GUI, unit-testable) ----------------------------------
 add_library(ode_core STATIC
+    src/core/Logger.cpp
     src/library/DatabaseManager.cpp
     src/library/TrackRepository.cpp
     src/library/PlaylistRepository.cpp
@@ -67,6 +70,13 @@ add_library(ode_core STATIC
     src/ui/ConversionWorker.cpp
 )
 target_include_directories(ode_core PUBLIC src)
+if(ENABLE_STRICT_WARNINGS AND (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang"))
+    target_compile_options(ode_core PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+if(ENABLE_SANITIZERS AND (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang"))
+    target_compile_options(ode_core PUBLIC -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(ode_core PUBLIC -fsanitize=address,undefined)
+endif()
 target_link_libraries(ode_core PUBLIC
     Qt6::Core
     Qt6::Gui
@@ -86,13 +96,15 @@ target_link_libraries(open-deck-export PRIVATE
     Qt6::Qml
     Qt6::Quick
     Qt6::QuickControls2
-    Qt6::QuickLayouts
 )
 
 qt_add_qml_module(open-deck-export
     URI OpenDeckExport
     VERSION 1.0
     QML_FILES
+        src/ui/qml/Design.qml
+        src/ui/qml/CueEditorPopup.qml
+        src/ui/qml/ExportConfirmPopup.qml
         src/ui/qml/PreviewPlayer.qml
         src/ui/qml/PlaybackBar.qml
         src/ui/qml/DragHandle.qml

@@ -290,8 +290,7 @@ QList<core::Beat> buildBeatGrid(const Tempo& tempo, double duration) {
     const double period = 60.0 / tempo.bpm;
     const double first =
             static_cast<double>(tempo.offsetFrames) * kHopSize / AudioAnalysisService::kSampleRate;
-    int index = 0;
-    for (double time = first; time <= duration; time += period, ++index) {
+    for (double time = first; time <= duration; time += period) {
         core::Beat beat;
         beat.number = 0; // Beat detected; bar position is unknown.
         beat.time = time;

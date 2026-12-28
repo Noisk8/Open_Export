@@ -6,6 +6,7 @@
 #include <QFileInfo>
 #include <QStandardPaths>
 
+#include "core/Logger.h"
 #include "library/DatabaseManager.h"
 #include "library/TrackRepository.h"
 #include "ui/AnalysisController.h"
@@ -25,15 +26,17 @@ int main(int argc, char* argv[]) {
 
     QQuickStyle::setStyle(QStringLiteral("Basic")); // fully themed by our QML
 
+    const QString appDataDir =
+            QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    opendeck::core::installLogger(appDataDir + QStringLiteral("/logs"));
+
     // Local library database (application-owned, not the export format).
     // ODE_LIBRARY_DB lets developers/tests point at a throwaway database
     // without touching the real library.
     QString dbPath = QString::fromLocal8Bit(qgetenv("ODE_LIBRARY_DB"));
     if (dbPath.isEmpty()) {
-        const QString dataDir =
-                QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-        QDir().mkpath(dataDir); // the AppDataLocation may not exist yet
-        dbPath = dataDir + QStringLiteral("/library.db");
+        QDir().mkpath(appDataDir); // the AppDataLocation may not exist yet
+        dbPath = appDataDir + QStringLiteral("/library.db");
     } else {
         QDir().mkpath(QFileInfo(dbPath).absolutePath());
     }
@@ -71,7 +74,7 @@ int main(int argc, char* argv[]) {
 
     // Repair paths whose volume was remounted under a different label before
     // doing anything else, and retry whenever a removable device appears.
-    library.relocateMissing();
+    library.relocateMissingAsync();
 
     // The analysis runs on a worker thread; refresh the table once it ends.
     // bindToLibrary() makes sure newly imported tracks become pending.
@@ -79,7 +82,7 @@ int main(int argc, char* argv[]) {
     QObject::connect(&analysis, &opendeck::ui::AnalysisController::finished,
             &library, [&library](int, int) { library.refresh(); });
     QObject::connect(&devices, &opendeck::ui::DeviceController::devicesChanged,
-            &library, [&library]() { library.relocateMissing(); });
+            &library, [&library]() { library.relocateMissingAsync(); });
 
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty(QStringLiteral("library"), &library);

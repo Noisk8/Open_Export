@@ -81,6 +81,7 @@ class LibraryController : public QAbstractListModel {
     // Searches the mounted volumes for the missing files and repairs the paths.
     // Returns how many tracks were found again.
     Q_INVOKABLE int relocateMissing();
+    Q_INVOKABLE void relocateMissingAsync();
     Q_INVOKABLE QList<qint64> missingTrackIds();
     Q_INVOKABLE int removeTracks(const QList<qint64>& ids);
     Q_INVOKABLE int removeMissing(const QList<qint64>& ids);
@@ -96,6 +97,7 @@ class LibraryController : public QAbstractListModel {
     void trackCountChanged();
     void missingCountChanged();
     void tracksRemoved();
+    void relocationFinished(int relocated);
 
   private:
     void reload();
@@ -105,8 +107,10 @@ class LibraryController : public QAbstractListModel {
     QList<core::Track> m_tracks;
     int m_missingCount = 0;
     QThread* m_importThread = nullptr;
+    QThread* m_relocateThread = nullptr;
     QAtomicInteger<bool> m_cancelImport{false};
     bool m_importing = false;
+    bool m_relocating = false;
     QString m_importStatus;
 };
 
